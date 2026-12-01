@@ -7,4 +7,5 @@ export const routes = {
   device: (id: string | number) => `/devices/detail?id=${q(id)}`,
   order: (id: string | number) => `/orders/detail?id=${q(id)}`,
   transaction: (id: string | number) => `/transactions/detail?id=${q(id)}`,
+  account: (id: string | number) => `/balances/detail?id=${q(id)}`,
 };

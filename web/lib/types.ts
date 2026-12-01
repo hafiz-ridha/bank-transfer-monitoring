@@ -575,3 +575,99 @@ export interface UserRow {
   created_at: ISODate;
   invited?: boolean;
 }
+
+// ------------------------------------------------------------------ saldo rekening
+export interface ReconciliationSummary {
+  id: string;
+  as_of: ISODate;
+  actual_balance: number;
+  system_balance: number;
+  difference: number;
+  adjusted: boolean;
+}
+
+export interface AccountBalance {
+  id: string;
+  bank_code: string;
+  bank_name: string;
+  account_alias: string;
+  account_identifier: string | null;
+  account_holder: string | null;
+  is_active: boolean;
+  incoming_total: number;
+  incoming_count: number;
+  incoming_today: number;
+  withdrawal_total: number;
+  withdrawal_today: number;
+  adjustment_total: number;
+  balance: number;
+  last_activity_at: ISODate | null;
+  last_reconciliation: ReconciliationSummary | null;
+}
+
+export interface BalanceList {
+  data: AccountBalance[];
+  totals: { balance: number; incoming_today: number; withdrawal_today: number; accounts: number; unreconciled: number };
+  unassigned: { count: number; amount: number };
+  as_of: ISODate;
+}
+
+export type LedgerKind = 'IN' | 'WITHDRAWAL' | 'ADJUSTMENT';
+
+export interface LedgerRow {
+  kind: LedgerKind;
+  id: string;
+  ref: string;
+  occurred_at: ISODate;
+  /** Bertanda: masuk positif, penarikan negatif, penyesuaian +/-. */
+  amount: number;
+  category: string | null;
+  description: string | null;
+  status: MatchStatus | null;
+  created_by_email: string | null;
+  balance_after: number;
+}
+
+export interface LedgerResponse extends Paged<LedgerRow> {
+  totals: { count: number; incoming: number; withdrawals: number; adjustments: number; opening_balance: number; closing_balance: number };
+}
+
+export interface Withdrawal {
+  id: string;
+  entry_code: string;
+  bank_source_id: string;
+  bank_code: string;
+  account_alias: string;
+  amount: number;
+  occurred_at: ISODate;
+  category: string | null;
+  description: string | null;
+  note: string | null;
+  created_at: ISODate;
+  created_by_email: string | null;
+  voided_at: ISODate | null;
+  voided_by_email: string | null;
+  void_reason: string | null;
+}
+
+export interface WithdrawalList extends Paged<Withdrawal> {
+  totals: { count: number; amount: number };
+}
+
+export interface Reconciliation {
+  id: string;
+  bank_source_id: string;
+  bank_code: string;
+  account_alias: string;
+  as_of: ISODate;
+  actual_balance: number;
+  system_balance: number;
+  difference: number;
+  adjusted: boolean;
+  note: string | null;
+  created_at: ISODate;
+  created_by_email: string | null;
+  adjustment_id: string | null;
+  adjustment_code: string | null;
+  adjustment_voided_at: ISODate | null;
+}

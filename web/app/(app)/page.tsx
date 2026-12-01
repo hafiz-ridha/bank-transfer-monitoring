@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { AlertList } from '@/components/alerts';
+import { BalanceOverviewCard } from '@/components/balances';
 import { DeviceCard } from '@/components/devices';
 import { Callout, Card, DataState, Empty, PageHeader, Stat } from '@/components/ui';
 import { dateOnly, dateTime, num, rupiah, timeAgo } from '@/lib/format';
@@ -51,6 +52,8 @@ export default function DashboardPage() {
               <Stat label="Order POS menunggu" value={num(d.pending_orders.n)} sub={rupiah(d.pending_orders.amount)} href="/orders?status=PENDING" />
               <Stat label="Webhook POS" tone={d.webhooks.failed > 0 ? 'red' : undefined} value={`${num(d.webhooks.failed)} gagal`} sub={`${num(d.webhooks.pending)} menunggu kirim`} href="/settings#webhook" />
             </div>
+
+            <BalanceOverviewCard />
 
             <div>
               <div className="row-between mb-2">

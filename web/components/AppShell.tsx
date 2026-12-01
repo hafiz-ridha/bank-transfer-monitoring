@@ -48,6 +48,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       title: 'Transaksi',
       items: [
         { href: '/transactions', label: 'Transaksi masuk', icon: '💸' },
+        { href: '/balances', label: 'Saldo & rekonsiliasi', icon: '💰' },
         { href: '/verification', label: 'Verifikasi manual', icon: '✅', count: ambCount, countWarn: true },
         { href: '/orders', label: 'Order POS', icon: '🧾' },
         { href: '/reports', label: 'Laporan', icon: '📊' },
