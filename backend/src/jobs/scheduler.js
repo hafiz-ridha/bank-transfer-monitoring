@@ -3,7 +3,7 @@
 import { runRetention } from '../services/retention.js';
 
 export function startJobs(app) {
-  const { db, settings, alerts, webhooks, orders, matching } = app.services;
+  const { db, settings, alerts, webhooks, orders, matching, whatsapp } = app.services;
   const log = app.log.child({ component: 'jobs' });
   const timers = [];
   const busy = new Set();
@@ -29,6 +29,9 @@ export function startJobs(app) {
 
   // Pengiriman & retry webhook.
   every('webhook-worker', 5_000, () => webhooks.processDue(20));
+
+  // Pengiriman & retry pesan WhatsApp (GOWA).
+  every('whatsapp-worker', 5_000, () => whatsapp.processDue(20));
 
   // Order kedaluwarsa.
   every('order-expiry', 60_000, () => orders.expireDue());

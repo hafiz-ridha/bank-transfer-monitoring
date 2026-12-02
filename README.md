@@ -57,7 +57,7 @@ Legenda: **T** = tercakup tes otomatis backend (`npm test`), **I** = diimplement
 | Dashboard ACTIVE / WARNING / INACTIVE / PERMISSION ERROR / UNKNOWN | T + U | `deviceHealth.js` (unit test) + halaman Perangkat |
 | Dashboard: status listener, Notification Access, last heartbeat/notification/sync, pending queue | U | halaman Perangkat & detail perangkat |
 | Histori heartbeat tersimpan | T | tabel `device_heartbeats` |
-| Peringatan saat perangkat tidak aktif (≤ 5 menit setelah kedaluwarsa) | T | job `device-monitor` tiap 30 dtk + tabel `alerts` (+ Telegram opsional) |
+| Peringatan saat perangkat tidak aktif (≤ 5 menit setelah kedaluwarsa) | T | job `device-monitor` tiap 30 dtk + tabel `alerts` (+ Telegram / WhatsApp GOWA opsional) |
 | Transaksi tersimpan, dapat dicari & difilter, status matching terlihat | T + U | `/transactions` + export CSV |
 | Transaksi ambigu dapat diverifikasi | T + U | `/matches/:id/verify`, halaman detail transaksi |
 | POS dapat mengirim order, matching engine berjalan | T | `/pos/orders`, `matching.js` |

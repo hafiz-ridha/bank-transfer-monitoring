@@ -13,12 +13,15 @@ import { createOrderService } from './services/orders.js';
 import { createAlertService } from './services/alerts.js';
 import { createReportService } from './services/reports.js';
 import { createBalanceService } from './services/balances.js';
+import { createGowaClient } from './services/gowa.js';
+import { createWhatsAppService } from './services/whatsapp.js';
 import androidRoutes from './routes/android.js';
 import posRoutes from './routes/pos.js';
 import dashboardDeviceRoutes from './routes/dashboard-devices.js';
 import dashboardTransactionRoutes from './routes/dashboard-transactions.js';
 import dashboardAdminRoutes from './routes/dashboard-admin.js';
 import dashboardBalanceRoutes from './routes/dashboard-balances.js';
+import dashboardWhatsAppRoutes from './routes/dashboard-whatsapp.js';
 import { registerDashboard, dashboardNotFound } from './dashboard.js';
 
 /**
@@ -41,17 +44,19 @@ export async function buildApp({ config, db, verifier, fetchImpl, logger }) {
   const matching = createMatchingService({ db, settings, log, onMatched: kickWebhooks });
   const runMatch = (id) => matching.matchTransaction(id).catch((err) => log.error({ err, transaction_id: id }, 'matching gagal'));
   const devices = createDeviceService({ db, settings, log });
-  const notifications = createNotificationService({ db, log, onNewTransaction: runMatch });
+  const gowa = createGowaClient({ db, config, log, fetchImpl });
+  const whatsapp = createWhatsAppService({ db, settings, gowa, log, config });
+  const notifications = createNotificationService({ db, log, onNewTransaction: runMatch, whatsapp });
   const orders = createOrderService({
     db, settings, log,
     onNewOrder: (o) => matching.matchForOrder(o).catch((err) => log.error({ err, order_id: o.order_id }, 'matching order gagal')),
   });
-  const alerts = createAlertService({ db, settings, devices, log, telegramBotToken: config.telegramBotToken, fetchImpl });
+  const alerts = createAlertService({ db, settings, devices, log, telegramBotToken: config.telegramBotToken, whatsapp, fetchImpl });
   const reports = createReportService({ db, settings });
   const balances = createBalanceService({ db, settings });
   const identity = verifier ?? createIdentityVerifier(config);
 
-  const services = { db, settings, webhooks, matching, devices, notifications, orders, alerts, reports, balances, identity, config };
+  const services = { db, settings, webhooks, matching, devices, notifications, orders, alerts, reports, balances, gowa, whatsapp, identity, config };
   app.decorate('services', services);
   app.decorateRequest('user', null);
   app.decorateRequest('device', null);
@@ -111,6 +116,7 @@ export async function buildApp({ config, db, verifier, fetchImpl, logger }) {
   await app.register(dashboardTransactionRoutes, { prefix: '/api/v1' });
   await app.register(dashboardAdminRoutes, { prefix: '/api/v1' });
   await app.register(dashboardBalanceRoutes, { prefix: '/api/v1' });
+  await app.register(dashboardWhatsAppRoutes, { prefix: '/api/v1' });
 
   // Web dashboard (static export) di container yang sama: /, /login, /devices, ... + /app-config.js
   dashboardDir = await registerDashboard(app, config);

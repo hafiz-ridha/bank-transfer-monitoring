@@ -15,6 +15,11 @@ export async function runRetention(db, settings, log) {
     [days('retention.webhook_log_days')],
   )).rowCount;
 
+  out.whatsapp_messages_deleted = (await db.query(
+    `DELETE FROM whatsapp_messages WHERE status IN ('SENT','DEAD') AND created_at < now() - make_interval(days => $1)`,
+    [days('retention.webhook_log_days')],
+  )).rowCount;
+
   out.heartbeats_deleted = (await db.query(
     `DELETE FROM device_heartbeats WHERE received_at < now() - make_interval(days => $1)`,
     [days('retention.heartbeat_days')],

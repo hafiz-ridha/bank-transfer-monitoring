@@ -45,6 +45,10 @@ export function loadConfig(env = process.env, { validateAuth = true } = {}) {
     bootstrapAdminEmails: list(env.BOOTSTRAP_ADMIN_EMAILS),
 
     telegramBotToken: env.TELEGRAM_BOT_TOKEN ?? '',
+    // Server GOWA (WhatsApp). Biasanya diatur dari dashboard; nilai .env hanya dipakai bila dashboard kosong.
+    gowaBaseUrl: env.GOWA_BASE_URL ?? '',
+    gowaUsername: env.GOWA_USERNAME ?? '',
+    gowaPassword: env.GOWA_PASSWORD ?? '',
     jobsEnabled: bool(env.JOBS_ENABLED, true),
     publicBaseUrl: env.PUBLIC_BASE_URL ?? '',
     // URL web dashboard untuk tautan undangan/reset password (default: origin CORS pertama).

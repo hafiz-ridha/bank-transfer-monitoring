@@ -220,19 +220,27 @@ Boolean kondisi bisa `null` (belum dilaporkan).
 | `POST /bank-sources` | admin | `{ bank_code (A-Z0-9_), bank_name, package_name, account_alias, account_identifier?, account_holder?, parser_key?, is_default?, is_active? }` |
 | `PATCH /bank-sources/:id` | admin | field yang sama (parsial) |
 | `GET /bank-sources/:id/notifications` | semua | 50 notifikasi terakhir |
-| `GET /settings` | semua | `{ data: [{ key, value, type (int/number/bool/string/url/timezone), group, label, min, max, secret, is_set }] }` |
+| `GET /settings` | semua | `{ data: [{ key, value, type (int/number/bool/string/url/timezone/list/phones), group, label, min, max, secret, is_set }] }` |
 | `PUT /settings` `{ values: { key: value } }` | admin | `{ data: [...] }` |
 | `POST /settings/webhook/rotate-secret` | admin | `{ secret }` (ditampilkan sekali) |
 | `POST /settings/webhook/test` | admin | `{ ok, status_code, error, response, duration_ms, event_id }` |
 | `GET /webhook-deliveries?status=` | semua | berhalaman; `{ id, event_id, event_type, status, attempts, max_attempts, next_attempt_at, last_attempt_at, delivered_at, last_status_code, last_error, attempt_log, payload, pos_order_id, transaction_code, created_at }` |
 | `POST /webhook-deliveries/:id/retry` | admin | kirim ulang |
+| `GET /whatsapp/state` | admin | `{ connection: { base_url, username, password_set, source, device_id, configured }, configured, ok, connected, logged_in, jid, device_id, legacy, error }`. Status perangkat diambil langsung dari GOWA |
+| `PUT /whatsapp/connection` `{ base_url?, username?, password? }` | admin | simpan URL & Basic Auth server GOWA (password `""` = tidak diubah, `null` = hapus → kembali ke `.env`). Password tidak pernah dikembalikan & tidak dicatat di audit. Respons = `/whatsapp/state` |
+| `POST /whatsapp/login/qr` | admin | `{ qr_image (data URL PNG), qr_error, duration, device_id }` — device aplikasi (`btm-xxxxxx`) dibuat otomatis di GOWA bila belum ada |
+| `POST /whatsapp/login/code` `{ phone }` | admin | `{ pair_code, phone, device_id }` — tautkan dengan nomor telepon |
+| `POST /whatsapp/reconnect` · `POST /whatsapp/logout` | admin | respons = `/whatsapp/state` |
+| `POST /whatsapp/test` `{ to? }` | admin | kirim pesan uji langsung (tanpa antrean) ke `to` (nomor dipisah koma) atau ke semua nomor tujuan tersimpan. `{ ok, results: [{ recipient, ok, message_id, error }] }` |
+| `GET /whatsapp/messages?status=&kind=&transaction_id=` | semua | berhalaman; `{ id, kind (transaction/alert/test), recipient, message, transaction_id, transaction_code, alert_id, status (PENDING/SENDING/SENT/FAILED/DEAD), attempts, max_attempts, next_attempt_at, last_attempt_at, last_error, gowa_message_id, sent_at, created_at }` |
+| `POST /whatsapp/messages/:id/retry` | admin | kirim ulang pesan FAILED/DEAD |
 | `GET /api-clients` | admin | `{ data: [{ id, name, key_prefix, scopes, is_active, last_used_at, created_at, revoked_at }] }` |
 | `POST /api-clients` `{name}` | admin | 201 + `api_key` (ditampilkan sekali) |
 | `POST /api-clients/:id/revoke` | admin | |
 | `GET /users` | admin | `{ data: [{ id, email, full_name, role, is_active, last_login_at, created_at }] }` |
 | `POST /users` `{email, role, full_name?, password?}` | admin | tanpa password → undangan email Supabase |
 | `PATCH /users/:id` `{role?, is_active?, full_name?}` | admin | |
-| `GET /audit-logs?entity_type=&entity_id=&action=&actor_type=` | admin | berhalaman. `entity_type`: `transaction` (id = UUID transaksi), `order` (id = order_id POS), `device`, `bank_source`, `settings`, `api_client`, `user`, `webhook_delivery` |
+| `GET /audit-logs?entity_type=&entity_id=&action=&actor_type=` | admin | berhalaman. `entity_type`: `transaction` (id = UUID transaksi), `order` (id = order_id POS), `device`, `bank_source`, `settings`, `api_client`, `user`, `webhook_delivery`, `whatsapp_message` |
 
 Candidate: `{ id, status, score, score_breakdown: { amount, time, name, account }, reasons: [string], note, decided_at, decided_by_email, order_uuid, order_id, customer_name, amount, order_created_at, expires_at, order_status, payment_status }`
 
@@ -257,7 +265,17 @@ Candidate: `{ id, status, score, score_breakdown: { amount, time, name, account 
                           "orders_expired", "orders_cancelled", "orders_pending", "transactions_without_order", "transactions_without_order_amount" } }
 ```
 
-Kunci pengaturan (grup): `general.*` (timezone, business_name) · `device.*` (heartbeat_interval_seconds, active_threshold_seconds, inactive_threshold_seconds, queue_warning_threshold, sync_stale_minutes, min_app_version, warn_battery_optimization, send_raw_text) · `matching.*` (auto_match_enabled, window_before_minutes, default_window_minutes, grace_after_minutes, min_auto_score, name_match_threshold) · `retention.*` · `webhook.*` (enabled, url, secret, max_attempts, timeout_ms) · `alerts.*` (telegram_enabled, telegram_chat_id, repeat_minutes) · `security.max_request_skew_seconds`.
+Kunci pengaturan (grup): `general.*` (timezone, business_name) · `device.*` (heartbeat_interval_seconds, active_threshold_seconds, inactive_threshold_seconds, queue_warning_threshold, sync_stale_minutes, min_app_version, warn_battery_optimization, send_raw_text) · `matching.*` (auto_match_enabled, window_before_minutes, default_window_minutes, grace_after_minutes, min_auto_score, name_match_threshold) · `retention.*` · `webhook.*` (enabled, url, secret, max_attempts, timeout_ms) · `alerts.*` (telegram_enabled, telegram_chat_id, repeat_minutes) · `whatsapp.*` (transactions_enabled, transaction_recipients, alerts_enabled, alert_recipients) · `pos_api.hidden_senders` · `security.max_request_skew_seconds`.
+
+### Notifikasi WhatsApp (GOWA)
+
+- Pesan dikirim lewat server [go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice) milik sendiri (Basic Auth). URL/username/password diatur di **Pengaturan → Koneksi WhatsApp**; `GOWA_BASE_URL`, `GOWA_USERNAME`, `GOWA_PASSWORD` di `.env` hanya dipakai bila dashboard kosong.
+- Aplikasi memakai device GOWA miliknya sendiri (`btm-xxxxxx`, header `X-Device-Id`, GOWA v8+ multi-device) sehingga aman dipakai bersama aplikasi lain di server GOWA yang sama. GOWA versi lama tanpa `/devices` tetap didukung.
+- `whatsapp.transaction_recipients` / `whatsapp.alert_recipients`: teks dipisah koma (atau array). Nomor otomatis dinormalkan ke format internasional: `0812-3456-7890`, `+62 812 3456 7890`, `812…` → `6281234567890`. Nomor negara lain ditulis dengan `+` (mis. `+60 12…`). ID grup `…@g.us` diterima apa adanya. Maks. 20 nomor; nomor tidak valid → 400.
+- Transaksi masuk: pesan ditulis ke outbox `whatsapp_messages` dalam transaksi DB yang sama dengan penyimpanan transaksi, lalu dikirim worker segera (retry 30 dtk → 30 mnt, maks. 6 percobaan, lalu `DEAD`; bisa dikirim ulang manual). Satu transaksi hanya dikirim sekali per nomor.
+- Alert perangkat dikirim ke `whatsapp.alert_recipients` (bersama Telegram bila aktif); `alerts.repeat_minutes` berlaku untuk keduanya.
+- Log pesan dihapus otomatis setelah `retention.webhook_log_days` (status SENT/DEAD).
+
 
 ---
 

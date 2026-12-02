@@ -9,9 +9,9 @@ import { useApi } from '@/lib/hooks';
 import type { AuditEntry, Paged } from '@/lib/types';
 import { routes } from '@/lib/routes';
 
-const ENTITY_TYPES = ['transaction', 'device', 'order', 'bank_source', 'balance_entry', 'settings', 'user', 'api_client', 'webhook_delivery'];
+const ENTITY_TYPES = ['transaction', 'device', 'order', 'bank_source', 'balance_entry', 'settings', 'user', 'api_client', 'webhook_delivery', 'whatsapp_message'];
 const ACTOR_TYPES: Record<string, string> = { user: 'Pengguna', device: 'Perangkat', pos: 'POS', system: 'Sistem' };
-const ACTION_PREFIXES = ['match.', 'transaction.', 'device.', 'bank_source.', 'withdrawal.', 'reconciliation.', 'adjustment.', 'settings.', 'webhook.', 'user.', 'api_client.', 'pos.'];
+const ACTION_PREFIXES = ['match.', 'transaction.', 'device.', 'bank_source.', 'withdrawal.', 'reconciliation.', 'adjustment.', 'settings.', 'webhook.', 'user.', 'api_client.', 'pos.', 'whatsapp.'];
 
 function entityHref(type?: string | null, id?: string | null): string | null {
   if (!type || !id) return null;

@@ -1,4 +1,4 @@
-// Alert perangkat (PRD §5.3): ditampilkan di dashboard, opsional dikirim ke Telegram.
+// Alert perangkat (PRD §5.3): ditampilkan di dashboard, opsional dikirim ke Telegram dan/atau WhatsApp (GOWA).
 import { computeDeviceHealth } from './deviceHealth.js';
 import { notFound } from '../lib/util.js';
 
@@ -13,7 +13,7 @@ const ALERTABLE = {
   UNSUPPORTED_APP_VERSION: 'warning',
 };
 
-export function createAlertService({ db, settings, devices, log, telegramBotToken, fetchImpl = globalThis.fetch }) {
+export function createAlertService({ db, settings, devices, log, telegramBotToken, whatsapp, fetchImpl = globalThis.fetch }) {
   async function notifyTelegram(text) {
     const s = await settings.all();
     if (!s['alerts.telegram_enabled'] || !telegramBotToken || !s['alerts.telegram_chat_id']) return false;
@@ -30,6 +30,20 @@ export function createAlertService({ db, settings, devices, log, telegramBotToke
       log?.warn({ err: err.message }, 'telegram gagal');
       return false;
     }
+  }
+
+  /** Kirim ke semua kanal aktif (Telegram, WhatsApp); true bila minimal satu kanal menerima. */
+  async function notify(text, alertId = null) {
+    const [tg, wa] = await Promise.all([
+      notifyTelegram(text),
+      whatsapp
+        ? whatsapp.notifyAlert(text, alertId).catch((err) => {
+          log?.warn({ err: err.message }, 'alert whatsapp gagal diantrekan');
+          return false;
+        })
+        : false,
+    ]);
+    return tg || wa;
   }
 
   /** Mengevaluasi seluruh perangkat aktif: memperbarui status & membuka/menutup alert. */
@@ -66,20 +80,20 @@ export function createAlertService({ db, settings, devices, log, telegramBotToke
 
     for (const { alert, device } of opened) {
       const icon = alert.severity === 'critical' ? '🔴' : '🟡';
-      const sent = await notifyTelegram(`${icon} [${device.device_name}] ${alert.message}\nStatus: ${device.status}`);
+      const sent = await notify(`${icon} [${device.device_name}] ${alert.message}\nStatus: ${device.status}`, alert.id);
       if (sent) await db.query('UPDATE alerts SET last_notified_at = now(), notify_count = notify_count + 1 WHERE id = $1', [alert.id]);
     }
     for (const { alert, device } of resolved) {
-      await notifyTelegram(`✅ [${device.device_name}] Pulih: ${alert.message}`);
+      await notify(`✅ [${device.device_name}] Pulih: ${alert.message}`, alert.id);
     }
-    if (s['alerts.repeat_minutes'] > 0 && s['alerts.telegram_enabled']) {
+    if (s['alerts.repeat_minutes'] > 0 && (s['alerts.telegram_enabled'] || s['whatsapp.alerts_enabled'])) {
       const repeat = await db.many(
         `SELECT a.*, d.device_name FROM alerts a JOIN devices d ON d.id = a.device_id
          WHERE a.status = 'OPEN' AND a.last_notified_at IS NOT NULL AND a.last_notified_at < now() - make_interval(mins => $1)`,
         [s['alerts.repeat_minutes']],
       );
       for (const a of repeat) {
-        const sent = await notifyTelegram(`⏰ Masih terjadi — [${a.device_name}] ${a.message}`);
+        const sent = await notify(`⏰ Masih terjadi — [${a.device_name}] ${a.message}`, a.id);
         if (sent) await db.query('UPDATE alerts SET last_notified_at = now(), notify_count = notify_count + 1 WHERE id = $1', [a.id]);
       }
     }
@@ -111,5 +125,5 @@ export function createAlertService({ db, settings, devices, log, telegramBotToke
     return row;
   }
 
-  return { evaluateAll, list, acknowledge, notifyTelegram };
+  return { evaluateAll, list, acknowledge, notify, notifyTelegram };
 }

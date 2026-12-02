@@ -27,8 +27,13 @@ export function validateParsed(ev) {
   return { ok: true };
 }
 
-export function createNotificationService({ db, log, onNewTransaction }) {
+export function createNotificationService({ db, log, onNewTransaction, whatsapp }) {
   async function ingestOne(device, ev) {
+    // Pengaturan notifikasi WhatsApp dibaca sebelum transaksi DB (lewat koneksi lain).
+    const waCtx = whatsapp ? await whatsapp.prepareTransaction().catch((err) => {
+      log?.warn({ err: err.message }, 'pengaturan whatsapp gagal dibaca');
+      return null;
+    }) : null;
     const result = await db.tx(async (tx) => {
       const sources = await tx.many('SELECT * FROM bank_sources WHERE package_name = $1', [ev.package_name]);
       const source = pickSource(sources, ev.parsed);
@@ -99,7 +104,7 @@ export function createNotificationService({ db, log, onNewTransaction }) {
            amount, transaction_time, received_time, reference_number, recipient_account, notification_type, parser_version)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          ON CONFLICT DO NOTHING
-         RETURNING id, transaction_code`,
+         RETURNING id, transaction_code, amount, sender_name, bank_code, account_alias, transaction_time, received_time, reference_number`,
         [
           inserted.id, device.id, source.id, p.bank_code || source.bank_code, source.account_alias, truncate(p.sender_name, 200) ?? null,
           p.amount, toDate(p.transaction_time), receivedTime, p.reference_number?.trim() || null, p.recipient_account ?? null,
@@ -119,13 +124,17 @@ export function createNotificationService({ db, log, onNewTransaction }) {
         return { event_id: ev.event_id, status: 'duplicate', transaction_id: dup?.id ?? null, transaction_code: dup?.transaction_code ?? null };
       }
       await tx.query('UPDATE notification_events SET transaction_id = $2 WHERE id = $1', [inserted.id, trx.id]);
-      return { event_id: ev.event_id, status: 'accepted', transaction_id: trx.id, transaction_code: trx.transaction_code, created: true };
+      // Notifikasi WhatsApp masuk outbox dalam transaksi yang sama: tidak hilang bila proses mati sebelum terkirim.
+      const waQueued = waCtx ? await whatsapp.enqueueTransaction(tx, waCtx, trx) : 0;
+      return { event_id: ev.event_id, status: 'accepted', transaction_id: trx.id, transaction_code: trx.transaction_code, created: true, waQueued };
     });
 
     if (result.created) {
       // Matching asinkron; jika proses mati sebelum ini berjalan, job pemulihan mengambil transaksi PENDING.
       setImmediate(() => onNewTransaction?.(result.transaction_id));
+      if (result.waQueued) whatsapp.kick();
       delete result.created;
+      delete result.waQueued;
     }
     return result;
   }

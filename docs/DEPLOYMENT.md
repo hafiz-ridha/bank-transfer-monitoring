@@ -95,6 +95,7 @@ location / {
 4. **Pengaturan > API**: buat API key untuk POS (ditampilkan sekali).
 5. **Pengaturan > Webhook**: isi URL webhook POS, *Rotate secret* (berikan ke tim POS), aktifkan, *Kirim tes*.
 6. **Pengaturan > Alert** (opsional Telegram): isi `TELEGRAM_BOT_TOKEN` di `.env` backend, lalu chat ID & aktifkan di dashboard.
+7. **Pengaturan > Notifikasi WhatsApp** (opsional, server GOWA sendiri): isi URL + Basic Auth server GOWA → **Simpan & tes koneksi** → **Tautkan dengan scan QR** (atau kode) dari HP nomor pengirim → isi nomor tujuan (pisahkan koma, otomatis jadi 62…) → aktifkan *Kirim WhatsApp setiap ada transaksi masuk* / *alert perangkat* → **Kirim pesan uji**.
 7. Tambah user operator di menu **Pengguna**.
 
 ## 7. Backup & restore (PRD §11)
@@ -117,7 +118,8 @@ sudo crontab -e
 
 - `pm2 monit`, `pm2 logs btm-backend`. Pasang `pm2 install pm2-logrotate`.
 - Pantau `https://btm.contoh.co.id/readyz` dengan uptime monitor eksternal (UptimeRobot/healthchecks).
-- Alert perangkat Android berjalan di backend (dashboard + Telegram); jika backend mati, alert tidak terkirim — karena itu pantau `/readyz` dari luar.
+- Alert perangkat Android berjalan di backend (dashboard + Telegram/WhatsApp); jika backend mati, alert tidak terkirim — karena itu pantau `/readyz` dari luar.
+- Notifikasi WhatsApp bergantung pada server GOWA & HP pengirim tetap tertaut. Pesan yang gagal tetap di antrean (retry otomatis) dan terlihat di **Pengaturan > Riwayat pesan WhatsApp**.
 
 ## 9. Checklist keamanan produksi
 

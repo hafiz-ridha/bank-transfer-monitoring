@@ -1,5 +1,8 @@
 // Label Bahasa Indonesia & warna untuk enum API.
-import type { AlertStatus, CandidateStatus, ConnectionState, DeviceStatus, MatchStatus, OrderStatus, PaymentStatus, StatusSource, WebhookStatus } from './types';
+import type {
+  AlertStatus, CandidateStatus, ConnectionState, DeviceStatus, MatchStatus, OrderStatus, PaymentStatus, StatusSource, WebhookStatus,
+  WhatsAppMessageKind, WhatsAppMessageStatus,
+} from './types';
 
 export type Tone = 'green' | 'yellow' | 'red' | 'orange' | 'gray' | 'blue' | 'teal' | 'purple';
 
@@ -116,6 +119,20 @@ export const WEBHOOK_STATUS: Record<WebhookStatus, { label: string; tone: Tone }
   DELIVERED: { label: 'Terkirim', tone: 'green' },
   FAILED: { label: 'Gagal (retry)', tone: 'orange' },
   DEAD: { label: 'Gagal permanen', tone: 'red' },
+};
+
+export const WA_STATUS: Record<WhatsAppMessageStatus, { label: string; tone: Tone }> = {
+  PENDING: { label: 'Antre', tone: 'yellow' },
+  SENDING: { label: 'Mengirim', tone: 'blue' },
+  SENT: { label: 'Terkirim', tone: 'green' },
+  FAILED: { label: 'Gagal (retry)', tone: 'orange' },
+  DEAD: { label: 'Gagal permanen', tone: 'red' },
+};
+
+export const WA_KIND: Record<WhatsAppMessageKind, string> = {
+  transaction: 'Transaksi masuk',
+  alert: 'Alert perangkat',
+  test: 'Uji kirim',
 };
 
 export const EVENT_TYPE: Record<string, string> = {

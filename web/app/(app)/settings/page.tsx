@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { WebhookStatusBadge } from '@/components/status';
 import { useToast } from '@/components/toast';
+import { WaRecipientPreview, WhatsAppConnectionCard, WhatsAppMessagesCard } from '@/components/whatsapp';
 import {
   AdminOnlyNotice, Badge, Callout, Card, ConfirmModal, CopyButton, DataState, Empty, Field, JsonView, Modal, PageHeader,
   Pagination, Spinner, Switch,
@@ -12,6 +13,7 @@ import { config } from '@/lib/config';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { WEBHOOK_STATUS } from '@/lib/labels';
+import { parseWaRecipients } from '@/lib/phone';
 import type { ApiClient, ListResponse, Paged, SettingDef, SettingValue, WebhookDelivery, WebhookTestResult } from '@/lib/types';
 
 const GROUPS: { key: string; title: string; hint: string }[] = [
@@ -25,7 +27,12 @@ const GROUPS: { key: string; title: string; hint: string }[] = [
     title: 'API POS',
     hint: 'Transaksi yang boleh dilihat & ditautkan sistem POS lewat API key (GET /pos/transactions, POST /pos/orders/{id}/match). Transaksi yang disembunyikan tetap tampil di dashboard.',
   },
-  { key: 'alerts', title: 'Alert', hint: 'Kanal notifikasi alert perangkat. Token bot Telegram diatur di server (env backend).' },
+  {
+    key: 'whatsapp',
+    title: 'Notifikasi WhatsApp',
+    hint: 'Kirim WhatsApp ke nomor tujuan setiap ada transaksi masuk dan saat ada alert perangkat. Beberapa nomor dipisahkan koma; otomatis dikonversi ke format internasional (0812… → 62812…).',
+  },
+  { key: 'alerts', title: 'Alert', hint: 'Alert perangkat via Telegram (token bot diatur di env backend). Alert via WhatsApp diatur di bagian Notifikasi WhatsApp; interval pengulangan berlaku untuk keduanya.' },
   { key: 'security', title: 'Keamanan', hint: 'Proteksi replay request dari perangkat Android.' },
 ];
 
@@ -38,6 +45,7 @@ function toDraft(defs: SettingDef[]): Draft {
   for (const s of defs) {
     if (s.type === 'bool') d[s.key] = Boolean(s.value);
     else if (s.type === 'list') d[s.key] = Array.isArray(s.value) ? s.value.join('\n') : '';
+    else if (s.type === 'phones') d[s.key] = Array.isArray(s.value) ? s.value.join(', ') : '';
     else d[s.key] = s.value === null || s.value === undefined ? '' : String(s.value);
   }
   return d;
@@ -88,7 +96,8 @@ export default function SettingsPage() {
               const defs = d.data.filter((s) => s.group === g.key);
               if (!defs.length) return null;
               return (
-                <div key={g.key} id={g.key === 'webhook' ? 'webhook' : `grp-${g.key}`}>
+                <div key={g.key} id={g.key === 'webhook' || g.key === 'whatsapp' ? g.key : `grp-${g.key}`} className={g.key === 'whatsapp' ? 'stack' : undefined}>
+                  {g.key === 'whatsapp' && <WhatsAppConnectionCard isAdmin={isAdmin} />}
                   <SettingsGroup
                     title={g.title}
                     hint={g.hint}
@@ -98,6 +107,7 @@ export default function SettingsPage() {
                     readOnly={!isAdmin}
                     onSaved={(fresh) => state.setData(fresh)}
                   />
+                  {g.key === 'whatsapp' && <WhatsAppMessagesCard isAdmin={isAdmin} />}
                   {g.key === 'webhook' && <WebhookTools isAdmin={isAdmin} onChanged={() => void state.reload()} secretSet={!!defs.find((s) => s.key === 'webhook.secret')?.is_set} />}
                 </div>
               );
@@ -150,6 +160,11 @@ function SettingsGroup({
         if (tooLong) errs[key] = `Maksimal 100 karakter per baris: "${tooLong.slice(0, 20)}…"`;
         else if (items.length > 200) errs[key] = 'Maksimal 200 baris';
         else values[key] = items;
+      } else if (def.type === 'phones') {
+        const { valid, invalid } = parseWaRecipients(String(raw ?? ''));
+        if (invalid.length) errs[key] = `Nomor tidak valid: ${invalid.slice(0, 3).join(', ')}`;
+        else if (valid.length > 20) errs[key] = 'Maksimal 20 nomor';
+        else values[key] = valid;
       } else if (def.type === 'int' || def.type === 'number') {
         const n = def.type === 'int' ? Number.parseInt(String(raw), 10) : Number.parseFloat(String(raw).replace(',', '.'));
         if (!Number.isFinite(n) || (def.type === 'int' && !/^-?\d+$/.test(String(raw).trim()))) errs[key] = def.type === 'int' ? 'Harus bilangan bulat' : 'Harus angka';
@@ -261,6 +276,23 @@ function SettingField({ def, value, onChange, readOnly, error }: {
           onChange={(e) => onChange(e.target.value)}
           disabled={readOnly}
         />
+      </Field>
+    );
+  }
+  if (def.type === 'phones') {
+    const text = String(value ?? '');
+    const count = parseWaRecipients(text).valid.length;
+    return (
+      <Field
+        label={def.label}
+        htmlFor={id}
+        error={error}
+        className="full"
+        help={<>{help} · {count ? `${count} nomor` : 'Kosong = tidak dikirim'} · contoh <code>0812-3456-7890, +62 813 1111 2222</code> menjadi 6281234567890, 6281311112222 · ID grup (…@g.us) juga bisa</>}
+      >
+        <input id={id} className="input mono" inputMode="tel" placeholder="081234567890, 081398765432" value={text}
+          onChange={(e) => onChange(e.target.value)} disabled={readOnly} />
+        <WaRecipientPreview value={text} />
       </Field>
     );
   }

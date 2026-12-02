@@ -6,6 +6,7 @@ import { AuditTimeline } from '@/components/audit';
 import { PosVisibilityBadge, PosVisibilityModal, posVisibilityMessage } from '@/components/pos-visibility';
 import { CandidateStatusBadge, MatchStatusBadge, OrderStatusBadge, PaymentStatusBadge, ScoreBar } from '@/components/status';
 import { useToast } from '@/components/toast';
+import { WhatsAppMessagesCard } from '@/components/whatsapp';
 import {
   Badge, Callout, Card, ConfirmModal, DataState, Empty, ErrorBox, JsonView, Loading, PageHeader, cx,
 } from '@/components/ui';
@@ -219,6 +220,10 @@ function TransactionDetailView() {
         <Card title="Riwayat audit" flush>
           <AuditTimeline entries={audit} />
         </Card>
+
+        <div style={{ gridColumn: '1 / -1' }}>
+          <WhatsAppMessagesCard isAdmin={isAdmin} transactionId={t.id} title="Notifikasi WhatsApp" />
+        </div>
       </div>
 
       {action?.kind === 'verify' && (

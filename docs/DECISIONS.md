@@ -9,6 +9,7 @@ PRD §19 menyisakan enam keputusan. Implementasi memakai default berikut — sem
 | 3 | Transaksi tanpa order POS tetap dicatat? | **Ya.** Tersimpan sebagai `UNMATCHED` (histori lengkap, bisa ditautkan manual atau diabaikan). | — |
 | 4 | Rentang waktu matching default | Order `created_at − 5 menit` s/d `expires_at` (jika kosong: `created_at + 60 menit`) `+ 10 menit` toleransi. Dalam rentang inti = 20 poin waktu, hanya di toleransi = 10 poin. | Pengaturan > Matching. |
 | 5 | Alert offline via Telegram? | Tersedia, **nonaktif** secara default. Alert selalu tampil di dashboard. | `TELEGRAM_BOT_TOKEN` di `.env` backend + Pengaturan > Alert. |
+| 5b | Notifikasi WhatsApp (transaksi masuk & alert)? | Lewat server GOWA milik sendiri, pola koneksi sama dengan Syiar Masjid (device sendiri `btm-…`, login QR/kode dari dashboard). **Nonaktif** secara default; outbox + retry agar tidak hilang saat GOWA terputus. | Pengaturan > Notifikasi WhatsApp. |
 | 6 | Distribusi APK internal atau Google Play | Diasumsikan **APK internal**. Aplikasi memakai izin `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` yang dibatasi kebijakan Google Play. | Jika lewat Play Store, evaluasi ulang izin tersebut dan deklarasi Notification Listener. |
 
 ## Keputusan teknis penting

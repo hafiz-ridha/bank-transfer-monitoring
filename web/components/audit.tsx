@@ -35,6 +35,12 @@ export const AUDIT_ACTION: Record<string, string> = {
   'pos.order_cancel': 'Order POS dibatalkan',
   'pos.order_unmatch': 'Tautan dilepas dari POS',
   'transaction.pos_release': 'Dilepas dari order POS (pembayaran dihapus di POS)',
+  'whatsapp.connection_update': 'Koneksi GOWA diubah',
+  'whatsapp.login': 'Perangkat WhatsApp ditautkan',
+  'whatsapp.reconnect': 'WhatsApp disambungkan ulang',
+  'whatsapp.logout': 'Perangkat WhatsApp diputus',
+  'whatsapp.test': 'Uji kirim WhatsApp',
+  'whatsapp.retry': 'Pesan WhatsApp dikirim ulang',
 };
 
 export function AuditTimeline({ entries }: { entries: AuditEntry[] }) {

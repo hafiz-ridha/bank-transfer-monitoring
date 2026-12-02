@@ -42,7 +42,9 @@ src/services/
   notifications.js           ingest notifikasi (idempoten)
   matching.js                matching engine + verifikasi manual
   webhooks.js                outbox, HMAC, retry
-  alerts.js                  alert perangkat + Telegram
+  alerts.js                  alert perangkat + Telegram/WhatsApp
+  gowa.js                    klien server GOWA (koneksi, device btm-…, login QR/kode, kirim teks)
+  whatsapp.js                outbox & worker notifikasi WhatsApp (transaksi masuk, alert, uji kirim)
   orders.js, reports.js, retention.js, settings.js, audit.js
 src/routes/                  android, pos, dashboard-*
 src/jobs/scheduler.js        monitor perangkat (30 dtk), webhook (5 dtk), expiry, pemulihan matching, retensi harian
@@ -53,7 +55,8 @@ scripts/seed-demo.js         data demo via API
 
 | Job | Interval | Fungsi |
 |---|---|---|
-| device-monitor | 30 dtk | hitung ulang status perangkat, buka/tutup alert, Telegram |
+| device-monitor | 30 dtk | hitung ulang status perangkat, buka/tutup alert, Telegram/WhatsApp |
+| whatsapp-worker | 5 dtk | kirim & retry pesan WhatsApp (GOWA) |
 | webhook-worker | 5 dtk | kirim/ulang webhook `payment.matched` (backoff 30 dtk → 4 jam, maks 10x) |
 | order-expiry | 60 dtk | order lewat batas + toleransi → `EXPIRED` |
 | matching-recovery | 30 dtk | transaksi `PENDING` > 10 dtk dicocokkan ulang |

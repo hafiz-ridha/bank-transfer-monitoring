@@ -1,5 +1,6 @@
 // Pengaturan sistem (tabel system_settings) dengan nilai default & cache singkat.
 import { badRequest } from '../lib/util.js';
+import { parseWaRecipients } from '../lib/phone.js';
 
 /**
  * Definisi pengaturan. `type` dipakai untuk validasi saat diubah dari dashboard.
@@ -30,7 +31,7 @@ export const SETTING_DEFS = {
 
   // Retensi (PRD §11)
   'retention.raw_notification_days': { type: 'int', min: 1, max: 3650, default: 30, group: 'retention', label: 'Teks notifikasi mentah (hari)' },
-  'retention.webhook_log_days': { type: 'int', min: 1, max: 3650, default: 30, group: 'retention', label: 'Log webhook (hari)' },
+  'retention.webhook_log_days': { type: 'int', min: 1, max: 3650, default: 30, group: 'retention', label: 'Log webhook & pesan WhatsApp (hari)' },
   'retention.heartbeat_days': { type: 'int', min: 7, max: 3650, default: 60, group: 'retention', label: 'Detail heartbeat (hari)' },
   'retention.device_event_days': { type: 'int', min: 7, max: 3650, default: 90, group: 'retention', label: 'Event perangkat (hari)' },
   'retention.transaction_days': { type: 'int', min: 365, max: 3650, default: 365, group: 'retention', label: 'Transaksi, order, matching (hari)' },
@@ -54,6 +55,18 @@ export const SETTING_DEFS = {
   'alerts.telegram_enabled': { type: 'bool', default: false, group: 'alerts', label: 'Kirim alert ke Telegram' },
   'alerts.telegram_chat_id': { type: 'string', default: '', group: 'alerts', label: 'Telegram chat ID' },
   'alerts.repeat_minutes': { type: 'int', min: 0, max: 1440, default: 30, group: 'alerts', label: 'Ulangi notifikasi alert terbuka tiap (menit, 0 = tidak)' },
+
+  // WhatsApp lewat GOWA. Koneksi server GOWA & perangkat diatur di endpoint /whatsapp/* (bukan di sini).
+  'whatsapp.transactions_enabled': { type: 'bool', default: false, group: 'whatsapp', label: 'Kirim WhatsApp setiap ada transaksi masuk' },
+  'whatsapp.transaction_recipients': {
+    type: 'phones', default: [], maxItems: 20, group: 'whatsapp',
+    label: 'Nomor tujuan notifikasi transaksi masuk (pisahkan dengan koma)',
+  },
+  'whatsapp.alerts_enabled': { type: 'bool', default: false, group: 'whatsapp', label: 'Kirim alert perangkat ke WhatsApp' },
+  'whatsapp.alert_recipients': {
+    type: 'phones', default: [], maxItems: 20, group: 'whatsapp',
+    label: 'Nomor tujuan alert perangkat (pisahkan dengan koma)',
+  },
 
   // Keamanan
   'security.max_request_skew_seconds': { type: 'int', min: 60, max: 86400, default: 600, group: 'security', label: 'Toleransi selisih jam request perangkat (detik)' },
@@ -104,6 +117,14 @@ function validateValue(key, value) {
       }
       if (out.length > def.maxItems) throw badRequest(`${key}: maksimal ${def.maxItems} baris`);
       return out;
+    }
+    case 'phones': {
+      // Teks "0812…, 0813…" atau array; dinormalkan ke format internasional (62…).
+      if (typeof value !== 'string' && !Array.isArray(value)) throw badRequest(`${key} harus daftar nomor`);
+      const { valid, invalid } = parseWaRecipients(value);
+      if (invalid.length) throw badRequest(`${key}: nomor tidak valid: ${invalid.slice(0, 3).join(', ')}`);
+      if (valid.length > def.maxItems) throw badRequest(`${key}: maksimal ${def.maxItems} nomor`);
+      return valid;
     }
     default:
       if (typeof value !== 'string') throw badRequest(`${key} harus string`);

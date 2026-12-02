@@ -506,7 +506,7 @@ export interface BankNotification {
 }
 
 // ------------------------------------------------------------------ pengaturan
-export type SettingType = 'int' | 'number' | 'bool' | 'string' | 'url' | 'timezone' | 'list';
+export type SettingType = 'int' | 'number' | 'bool' | 'string' | 'url' | 'timezone' | 'list' | 'phones';
 export type SettingValue = string | number | boolean | string[];
 
 export interface SettingDef {
@@ -550,6 +550,62 @@ export interface WebhookDelivery {
   pos_order_id: string | null;
   transaction_code: string | null;
   created_at: ISODate;
+}
+
+// WhatsApp (GOWA)
+export interface WhatsAppConnection {
+  base_url: string;
+  username: string;
+  password_set: boolean;
+  source: { base_url: '' | 'app' | 'env'; username: '' | 'app' | 'env'; password: '' | 'app' | 'env' };
+  device_id: string | null;
+  configured: boolean;
+}
+
+export interface WhatsAppState {
+  connection: WhatsAppConnection;
+  configured: boolean;
+  ok: boolean;
+  connected: boolean;
+  logged_in: boolean;
+  jid: string;
+  device_id: string | null;
+  legacy: boolean;
+  error: string | null;
+}
+
+export interface WhatsAppQr {
+  qr_image: string | null;
+  qr_error: string | null;
+  duration: number;
+  device_id: string | null;
+}
+
+export type WhatsAppMessageStatus = 'PENDING' | 'SENDING' | 'SENT' | 'FAILED' | 'DEAD';
+export type WhatsAppMessageKind = 'transaction' | 'alert' | 'test';
+
+export interface WhatsAppMessage {
+  id: string;
+  kind: WhatsAppMessageKind;
+  recipient: string;
+  message: string;
+  transaction_id: string | null;
+  transaction_code: string | null;
+  alert_id: string | null;
+  status: WhatsAppMessageStatus;
+  attempts: number;
+  max_attempts: number;
+  next_attempt_at: ISODate | null;
+  last_attempt_at: ISODate | null;
+  last_error: string | null;
+  gowa_message_id: string | null;
+  sent_at: ISODate | null;
+  created_at: ISODate;
+}
+
+export interface WhatsAppTestResult {
+  ok: boolean;
+  results: { recipient: string; ok: boolean; message_id: string | null; error: string | null }[];
 }
 
 export interface ApiClient {
