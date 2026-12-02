@@ -169,6 +169,8 @@ Boolean kondisi bisa `null` (belum dilaporkan).
 ### Objek Transaksi (daftar)
 `{ id, transaction_code ("TRX-000001"), bank_code, account_alias, bank_source_id, sender_name, amount, transaction_time, received_time, reference_number, recipient_account, notification_type, parser_version, match_status, match_reason, match_score, matched_at, note, created_at, pos_order_id, pos_customer_name, candidate_count }`
 
+`match_reason` antara lain: `single_candidate`, `manual_verification`, `pos_verification`, `multiple_candidates`, `no_candidate`, `score_below_threshold`, `candidates_rejected`, `ignored_by_user`, `reopened`, `pos_released` (pembayaran dihapus di POS lewat `POST /pos/orders/{order_id}/unmatch`).
+
 ### Endpoint
 
 | Method & path | Role | Keterangan |
@@ -356,6 +358,34 @@ Sistem POS menautkan transaksi masuk ke order, misalnya untuk transfer ambigu at
 - 400: nominal berbeda atau body tidak valid.
 - 404: order tidak ada, atau transaksi tidak ada / disembunyikan dari API POS.
 - 409: `error.details.code` = `TRANSACTION_ALREADY_USED` (transaksi sudah untuk order lain), `ORDER_ALREADY_PAID`, atau order dibatalkan.
+
+### POST /pos/orders/{order_id}/unmatch → Payment
+
+Sistem POS MELEPAS tautan sebuah order: baris pembayaran (atau jadwalnya) dihapus di POS, sehingga
+transaksi yang tertaut harus bisa dicocokkan lagi.
+
+```json
+{ "note": "opsional, dicatat di audit log" }
+```
+
+- Hasil: transaksi kembali `UNMATCHED` (alasan `pos_released`, `matched_order_id`/`matched_at`/`match_score` dikosongkan),
+  tautan `payment_matches` lamanya menjadi `SUPERSEDED`, dan order ditutup `CANCELLED` dengan `payment_status: "UNPAID"` —
+  karena di POS datanya memang sudah tidak ada. Audit log `pos.order_unmatch` di order dan `transaction.pos_release`
+  di transaksi (aktor: nama API key), sehingga pelepasan terlihat di riwayat detail transaksi dashboard.
+- Transaksinya **tidak** ditautkan ulang otomatis: ia muncul kembali di `GET /pos/transactions?status=UNMATCHED`
+  dan dipilih sendiri oleh kasir.
+- Order yang sudah ditutup ini tidak bisa dibayar lagi (`match` menjawab 409). POS membuat order baru
+  ber-`order_id` baru untuk pembayaran berikutnya.
+- Webhook `payment.matched` yang pernah terkirim TIDAK ditarik kembali — tidak ada webhook pembatalan.
+- 200: berhasil, termasuk bila order belum terbayar atau sudah pernah dilepas (idempoten).
+  `released: false` berarti tidak ada transaksi yang perlu dilepas.
+- 404: order tidak ada.
+
+```json
+{ "order_id": "LAP-120", "order_status": "CANCELLED", "released": true,
+  "transaction_id": "TRX-000012", "transaction_status": "UNMATCHED",
+  "order": { "order_id": "LAP-120", "paid": false, "payment_status": "UNPAID", "transaction": null } }
+```
 
 ### Webhook `payment.matched`
 Dikirim (POST) ke URL di pengaturan saat order lunas (otomatis, verifikasi manual, atau match dari POS). **Tidak pernah** dikirim untuk transaksi ambigu.

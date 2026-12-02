@@ -136,6 +136,22 @@ export default async function posRoutes(app) {
   });
 
   /**
+   * POS MELEPAS pembayaran: baris pembayaran / jadwalnya dihapus di POS, jadi transaksi yang
+   * tertaut dikembalikan menjadi UNMATCHED (bisa dicocokkan lagi) dan ordernya ditutup
+   * CANCELLED. Idempoten: order yang belum terbayar atau sudah dilepas tetap menjawab 200.
+   * Transaksinya TIDAK ditautkan ulang otomatis — kasir memilihnya sendiri.
+   */
+  app.post('/orders/:order_id/unmatch', {
+    ...auth,
+    schema: { body: { type: 'object', additionalProperties: false, properties: { note: { type: ['string', 'null'], maxLength: 1000 } } } },
+  }, async (req) => {
+    const hasil = await matching.releaseOrder(req.params.order_id, {
+      actor: posActor(req.apiClient), note: req.body?.note ?? null, req,
+    });
+    return { ...hasil, order: await orders.payment(req.params.order_id) };
+  });
+
+  /**
    * Status perangkat Android monitoring (baca saja), dihitung server dari heartbeat (PRD §4.3).
    * Hanya perangkat yang aktif di dashboard. `monitoring_ok` = minimal satu perangkat ACTIVE,
    * sehingga POS bisa memperingatkan kasir bila deteksi transfer sedang tidak berjalan.

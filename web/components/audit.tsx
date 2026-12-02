@@ -33,6 +33,8 @@ export const AUDIT_ACTION: Record<string, string> = {
   'user.update': 'Pengguna diubah',
   'pos.order_create': 'Order POS masuk',
   'pos.order_cancel': 'Order POS dibatalkan',
+  'pos.order_unmatch': 'Tautan dilepas dari POS',
+  'transaction.pos_release': 'Dilepas dari order POS (pembayaran dihapus di POS)',
 };
 
 export function AuditTimeline({ entries }: { entries: AuditEntry[] }) {

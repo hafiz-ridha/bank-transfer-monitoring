@@ -144,6 +144,79 @@ test('POST /pos/orders/:id/match: nominal beda, transaksi/order tidak ada, order
   assert.equal(res.status, 409);
 });
 
+test('POST /pos/orders/:id/unmatch: pembayaran dihapus di POS -> transaksi kembali UNMATCHED & bisa dipakai lagi', async () => {
+  const order = newOrder(760000);
+  await h.call('POST', '/api/v1/pos/orders', { headers: pos, body: order });
+  const trx = await incoming(760000, 'REF-POS-UNMATCH');
+  const m = await h.call('POST', `/api/v1/pos/orders/${order.order_id}/match`, { headers: pos, body: { transaction_id: trx.transaction_code } });
+  assert.equal(m.body.paid, true, JSON.stringify(m.body));
+
+  const res = await h.call('POST', `/api/v1/pos/orders/${order.order_id}/unmatch`, {
+    headers: pos, body: { note: 'Pembayaran dihapus di POS' },
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.released, true);
+  assert.equal(res.body.transaction_id, trx.transaction_code);
+  assert.equal(res.body.order.paid, false);
+  assert.equal(res.body.order.status, 'CANCELLED');
+
+  const t = await h.db.one(
+    'SELECT match_status, match_reason, matched_order_id, matched_at, match_score FROM incoming_transactions WHERE transaction_code = $1',
+    [trx.transaction_code],
+  );
+  assert.equal(t.match_status, 'UNMATCHED');
+  assert.equal(t.match_reason, 'pos_released');
+  assert.equal(t.matched_order_id, null);
+  assert.equal(t.matched_at, null);
+  assert.equal(t.match_score, null);
+  const pm = await h.db.one(
+    `SELECT count(*) AS n FROM payment_matches pm JOIN incoming_transactions it ON it.id = pm.transaction_id
+     WHERE it.transaction_code = $1 AND pm.status IN ('MATCHED','MANUAL_VERIFIED')`,
+    [trx.transaction_code],
+  );
+  assert.equal(Number(pm.n), 0, 'tautan match lama ikut dilepas');
+
+  // Muncul lagi di daftar POS sebagai belum dicocokkan.
+  const list = await h.call('GET', '/api/v1/pos/transactions?amount=760000&status=UNMATCHED', { headers: pos });
+  assert.ok(list.body.data.some((r) => r.transaction_id === trx.transaction_code && r.order_id === null));
+
+  // Uang yang sama boleh dipakai untuk pembayaran BARU di POS.
+  const lain = newOrder(760000);
+  await h.call('POST', '/api/v1/pos/orders', { headers: pos, body: lain });
+  const ulang = await h.call('POST', `/api/v1/pos/orders/${lain.order_id}/match`, { headers: pos, body: { transaction_id: trx.transaction_code } });
+  assert.equal(ulang.status, 200, JSON.stringify(ulang.body));
+  assert.equal(ulang.body.paid, true);
+
+  // Order yang sudah dilepas ditutup -> tak bisa dibayar lagi.
+  const relock = await h.call('POST', `/api/v1/pos/orders/${order.order_id}/match`, { headers: pos, body: { transaction_id: trx.transaction_code } });
+  assert.equal(relock.status, 409);
+
+  // Idempoten: order yang belum terbayar tetap 200 (POS menghapus jadwal yang belum dicocokkan).
+  const belum = newOrder(765000);
+  await h.call('POST', '/api/v1/pos/orders', { headers: pos, body: belum });
+  const kosong = await h.call('POST', `/api/v1/pos/orders/${belum.order_id}/unmatch`, { headers: pos, body: {} });
+  assert.equal(kosong.status, 200);
+  assert.equal(kosong.body.released, false);
+  assert.equal(kosong.body.order.status, 'CANCELLED');
+  assert.equal((await h.call('POST', `/api/v1/pos/orders/${belum.order_id}/unmatch`, { headers: pos, body: {} })).status, 200, 'dilepas dua kali tetap aman');
+
+  assert.equal((await h.call('POST', '/api/v1/pos/orders/ORDER-TIDAK-ADA/unmatch', { headers: pos, body: {} })).status, 404);
+  assert.equal((await h.call('POST', `/api/v1/pos/orders/${belum.order_id}/unmatch`, { body: {} })).status, 401);
+
+  const log = await h.db.one(
+    `SELECT actor_type, entity_id FROM audit_logs WHERE action = 'pos.order_unmatch' ORDER BY created_at DESC LIMIT 1`,
+  );
+  assert.equal(log.actor_type, 'pos');
+
+  // Pelepasan juga tampil di riwayat transaksi (halaman detail dashboard).
+  const trxId = (await h.db.one('SELECT id FROM incoming_transactions WHERE transaction_code = $1', [trx.transaction_code])).id;
+  const detail = await h.call('GET', `/api/v1/transactions/${trxId}`, { headers: h.admin });
+  const rel = detail.body.audit.find((a) => a.action === 'transaction.pos_release');
+  assert.ok(rel, 'audit transaction.pos_release ada');
+  assert.equal(rel.actor_type, 'pos');
+  assert.equal(rel.note, 'Pembayaran dihapus di POS');
+});
+
 test('pos_api.hidden_senders: pengirim tertentu disembunyikan dari API POS, tetap tampil di dashboard', async () => {
   const set = (value) => h.call('PUT', '/api/v1/settings', { headers: h.admin, body: { values: { 'pos_api.hidden_senders': value } } });
   // Teks dari form dashboard: satu per baris, spasi dirapikan, duplikat (beda huruf besar/kecil) dibuang.

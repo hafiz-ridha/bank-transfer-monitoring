@@ -419,5 +419,71 @@ export function createMatchingService({ db, settings, log, onMatched }) {
     return matchTransaction(transactionId);
   }
 
-  return { matchTransaction, matchForOrder, verify, reject, assign, ignore, reopen };
+  /**
+   * POS melepas tautan sebuah order (pembayaran/jadwalnya DIHAPUS di POS).
+   * Transaksinya kembali UNMATCHED supaya bisa dicocokkan lagi, dan ordernya
+   * ditutup CANCELLED karena di POS datanya memang sudah tidak ada.
+   *
+   * Sengaja TIDAK memanggil matchTransaction(): sesaat setelah kasir menghapus
+   * pembayaran, menautkan ulang sendiri ke order lain akan mengejutkan. Biarkan
+   * transaksinya muncul kembali di daftar dan dipilih manual.
+   *
+   * Idempoten: order yang belum terbayar (atau sudah dilepas) tetap sukses.
+   */
+  async function releaseOrder(orderRef, { actor, user, note, req } = {}) {
+    return db.tx(async (tx) => {
+      const order = await tx.one('SELECT * FROM pos_orders WHERE order_id = $1 OR id::text = $1 FOR UPDATE', [orderRef]);
+      if (!order) throw notFound('Order tidak ditemukan');
+      const trx = order.paid_transaction_id
+        ? await tx.one('SELECT * FROM incoming_transactions WHERE id = $1 FOR UPDATE', [order.paid_transaction_id])
+        : null;
+
+      if (trx) {
+        await tx.query(
+          `UPDATE incoming_transactions SET match_status = 'UNMATCHED', matched_order_id = NULL, match_score = NULL,
+             matched_at = NULL, match_reason = 'pos_released', updated_at = now() WHERE id = $1`,
+          [trx.id],
+        );
+        await tx.query(
+          `UPDATE payment_matches SET status = 'SUPERSEDED', updated_at = now()
+           WHERE transaction_id = $1 AND status IN ('MATCHED','MANUAL_VERIFIED')`,
+          [trx.id],
+        );
+        // Juga di riwayat transaksi (halaman detail transaksi dashboard).
+        await audit(tx, {
+          actor: actor ?? { type: 'user', id: user?.id, label: user?.email },
+          action: 'transaction.pos_release', entityType: 'transaction', entityId: trx.id,
+          before: { match_status: trx.match_status, order_id: order.order_id },
+          after: { match_status: 'UNMATCHED', match_reason: 'pos_released' },
+          note, req,
+        });
+      }
+      // Kandidat yang masih menunggu order ini tak lagi relevan.
+      await tx.query(
+        `UPDATE payment_matches SET status = 'SUPERSEDED', updated_at = now() WHERE order_id = $1 AND status = 'CANDIDATE'`,
+        [order.id],
+      );
+      const row = await tx.one(
+        `UPDATE pos_orders SET status = 'CANCELLED', payment_status = 'UNPAID', paid_transaction_id = NULL,
+           paid_at = NULL, matched_by = NULL, updated_at = now() WHERE id = $1 RETURNING *`,
+        [order.id],
+      );
+      await audit(tx, {
+        actor: actor ?? { type: 'user', id: user?.id, label: user?.email },
+        action: 'pos.order_unmatch', entityType: 'order', entityId: order.order_id,
+        before: { payment_status: order.payment_status, order_status: order.status, transaction_code: trx?.transaction_code ?? null },
+        after: { payment_status: 'UNPAID', order_status: row.status, transaction_status: trx ? 'UNMATCHED' : null },
+        note, req,
+      });
+      return {
+        order_id: row.order_id,
+        order_status: row.status,
+        released: !!trx,
+        transaction_id: trx?.transaction_code ?? null,
+        transaction_status: trx ? 'UNMATCHED' : null,
+      };
+    });
+  }
+
+  return { matchTransaction, matchForOrder, verify, reject, assign, ignore, reopen, releaseOrder };
 }

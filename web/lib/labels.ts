@@ -70,6 +70,7 @@ const MATCH_REASON: Record<string, string> = {
   candidates_settled: 'Kandidat sudah dibayar transaksi lain',
   ignored_by_user: 'Diabaikan pengguna',
   reopened: 'Dibuka kembali',
+  pos_released: 'Pembayaran dihapus di POS — tautan order dilepas',
 };
 export const matchReasonLabel = (r: string | null | undefined) => (r ? MATCH_REASON[r] ?? r.replace(/_/g, ' ') : '-');
 
