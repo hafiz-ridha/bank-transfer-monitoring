@@ -8,6 +8,7 @@ import { transactionMessage } from '../src/services/whatsapp.js';
 // ---------------------------------------------------------------- server GOWA palsu
 const gowa = {
   devices: [],
+  groups: [],
   sent: [],
   calls: [],
   failSend: false,
@@ -33,6 +34,7 @@ async function fakeFetch(url, opts = {}) {
   if (p.startsWith('/statics/')) return new Response(Buffer.from([0x89, 0x50, 0x4e, 0x47]), { status: 200, headers: { 'content-type': 'image/png' } });
   if (/^\/devices\/[^/]+\/login\/code$/.test(p)) return ok({ pair_code: 'ABCD-1234' });
   if (p === '/app/status') return ok({ is_connected: true, is_logged_in: true, device_id: headers['x-device-id'], jid: '6289999@s.whatsapp.net' });
+  if (p === '/user/my/groups') return ok({ data: gowa.groups });
   if (p === '/send/message') {
     if (gowa.failSend) return new Response(JSON.stringify({ code: 'INTERNAL_SERVER_ERROR', message: 'device not logged in' }), { status: 500 });
     const body = JSON.parse(opts.body);
@@ -259,4 +261,35 @@ test('pilih device yang sudah ada di server GOWA', async () => {
   assert.equal(back.body.connection.device_mode, 'auto');
   assert.match(back.body.device_id, /^btm-[0-9a-f]{6}$/);
   assert.notEqual(back.body.device_id, auto);
+});
+
+test('daftar grup WhatsApp untuk tujuan notifikasi', async () => {
+  gowa.reset();
+  const state = (await h.call('GET', '/api/v1/whatsapp/state', { headers: h.admin })).body;
+  // Device otomatis belum ada di server GOWA -> belum bisa membaca grup
+  const none = await h.call('GET', '/api/v1/whatsapp/groups', { headers: h.admin });
+  assert.equal(none.status, 400);
+  assert.match(none.body.error.message, /Belum ada perangkat/);
+
+  gowa.devices.push({ id: state.device_id, state: 'logged_in' });
+  gowa.groups = [
+    { JID: '120363416355796813@g.us', Name: 'Tim Kasir', ParticipantCount: 0, Participants: [{ JID: 'a' }, { JID: 'b' }, { JID: 'c' }], IsAnnounce: false },
+    { JID: '6281234567890-1600000000@g.us', Name: 'Admin Keuangan', ParticipantCount: 12, IsAnnounce: true },
+    { JID: 'status@broadcast', Name: 'bukan grup' },
+  ];
+  assert.equal((await h.call('GET', '/api/v1/whatsapp/groups', { headers: op })).status, 403);
+  const list = await h.call('GET', '/api/v1/whatsapp/groups', { headers: h.admin });
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.deepEqual(list.body.data, [
+    { id: '6281234567890-1600000000@g.us', name: 'Admin Keuangan', participants: 12, announce: true },
+    { id: '120363416355796813@g.us', name: 'Tim Kasir', participants: 3, announce: false },
+  ]);
+  assert.equal(gowa.calls.find((c) => c.path === '/user/my/groups').device, state.device_id);
+
+  // Grup bisa dipakai sebagai tujuan notifikasi transaksi, campur dengan nomor biasa
+  const saved = await setSettings({ 'whatsapp.transaction_recipients': ['120363416355796813@g.us', '0812 3456 7890'] });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const t = await h.call('POST', '/api/v1/whatsapp/test', { headers: h.admin, body: { to: '120363416355796813@g.us' } });
+  assert.equal(t.body.ok, true, JSON.stringify(t.body));
+  assert.equal(gowa.sent.at(-1).phone, '120363416355796813@g.us');
 });

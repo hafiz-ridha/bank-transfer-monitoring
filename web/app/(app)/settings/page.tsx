@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { WebhookStatusBadge } from '@/components/status';
 import { useToast } from '@/components/toast';
-import { WaRecipientPreview, WhatsAppConnectionCard, WhatsAppMessagesCard } from '@/components/whatsapp';
+import { WaRecipientsInput, WhatsAppConnectionCard, WhatsAppMessagesCard } from '@/components/whatsapp';
 import {
   AdminOnlyNotice, Badge, Callout, Card, ConfirmModal, CopyButton, DataState, Empty, Field, JsonView, Modal, PageHeader,
   Pagination, Spinner, Switch,
@@ -288,11 +288,9 @@ function SettingField({ def, value, onChange, readOnly, error }: {
         htmlFor={id}
         error={error}
         className="full"
-        help={<>{help} · {count ? `${count} nomor` : 'Kosong = tidak dikirim'} · contoh <code>0812-3456-7890, +62 813 1111 2222</code> menjadi 6281234567890, 6281311112222 · ID grup (…@g.us) juga bisa</>}
+        help={<>{help} · {count ? `${count} tujuan` : 'Kosong = tidak dikirim'} · contoh <code>0812-3456-7890, +62 813 1111 2222</code> menjadi 6281234567890, 6281311112222 · grup WhatsApp lewat “Pilih grup…” (atau ketik ID …@g.us)</>}
       >
-        <input id={id} className="input mono" inputMode="tel" placeholder="081234567890, 081398765432" value={text}
-          onChange={(e) => onChange(e.target.value)} disabled={readOnly} />
-        <WaRecipientPreview value={text} />
+        <WaRecipientsInput id={id} value={text} onChange={onChange} readOnly={readOnly} canPickGroups={!readOnly} />
       </Field>
     );
   }

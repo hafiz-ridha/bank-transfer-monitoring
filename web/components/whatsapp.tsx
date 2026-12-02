@@ -1,17 +1,17 @@
 'use client';
 // Koneksi WhatsApp lewat server GOWA (pola sama dengan Syiar Masjid) + log pesan WhatsApp.
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from './toast';
 import { Badge, Callout, Card, ConfirmModal, DataState, Empty, Field, Modal, Pagination, Spinner } from './ui';
 import { api, errorMessage } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { WA_KIND, WA_STATUS } from '@/lib/labels';
-import { formatWaRecipient, parseWaRecipients } from '@/lib/phone';
+import { formatWaRecipient, normalizeWaRecipient, parseWaRecipients } from '@/lib/phone';
 import { routes } from '@/lib/routes';
 import type {
-  Paged, WhatsAppMessage, WhatsAppMessageStatus, WhatsAppQr, WhatsAppServerDevices, WhatsAppState, WhatsAppTestResult,
+  Paged, WhatsAppGroup, WhatsAppMessage, WhatsAppMessageStatus, WhatsAppQr, WhatsAppServerDevices, WhatsAppState, WhatsAppTestResult,
 } from '@/lib/types';
 
 const SOURCE_LABEL = { app: 'diatur di dashboard', env: 'dari .env server', '': 'belum diatur' } as const;
@@ -21,15 +21,195 @@ export function WaStatusBadge({ status }: { status: WhatsAppMessageStatus }) {
   return <Badge tone={s.tone} sm>{s.label}</Badge>;
 }
 
+const isGroup = (r: string) => r.endsWith('@g.us');
+
+/** Label tujuan: nomor diformat (+62 …), grup memakai namanya bila diketahui. */
+export function recipientLabel(r: string, names?: Record<string, string>): string {
+  return isGroup(r) && names?.[r] ? `Grup ${names[r]}` : formatWaRecipient(r);
+}
+
 /** Pratinjau nomor setelah dikonversi ke format internasional. */
-export function WaRecipientPreview({ value }: { value: string }) {
+export function WaRecipientPreview({ value, names }: { value: string; names?: Record<string, string> }) {
   const { valid, invalid } = parseWaRecipients(value);
   if (!valid.length && !invalid.length) return null;
   return (
     <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-      {valid.map((r) => <Badge key={r} tone="green" sm title={r}>{formatWaRecipient(r)}</Badge>)}
+      {valid.map((r) => (
+        <Badge key={r} tone={isGroup(r) ? 'blue' : 'green'} sm title={r}>{isGroup(r) ? '👥 ' : ''}{recipientLabel(r, names)}</Badge>
+      ))}
       {invalid.map((r) => <Badge key={r} tone="red" sm title="Nomor tidak valid">✕ {r}</Badge>)}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ grup WhatsApp
+
+// Daftar grup dari device GOWA disimpan sementara di memori agar tidak memanggil WhatsApp berulang-ulang.
+let groupsPromise: Promise<WhatsAppGroup[]> | null = null;
+let groupNames: Record<string, string> = {};
+const groupListeners = new Set<(names: Record<string, string>) => void>();
+
+function loadWaGroups(fresh = false): Promise<WhatsAppGroup[]> {
+  if (!groupsPromise || fresh) {
+    const p = api.get<{ data: WhatsAppGroup[] }>('/whatsapp/groups').then((r) => {
+      groupNames = Object.fromEntries(r.data.filter((g) => g.name).map((g) => [g.id, g.name]));
+      groupListeners.forEach((fn) => fn(groupNames));
+      return r.data;
+    });
+    groupsPromise = p;
+    p.catch(() => { if (groupsPromise === p) groupsPromise = null; });
+  }
+  return groupsPromise;
+}
+
+/** Device GOWA berganti: daftar grup lama tidak berlaku lagi. */
+function forgetWaGroups() {
+  groupsPromise = null;
+  groupNames = {};
+  groupListeners.forEach((fn) => fn(groupNames));
+}
+
+/** Nama grup per ID …@g.us (khusus admin; diam saja bila GOWA belum siap). */
+export function useWaGroupNames(active: boolean): Record<string, string> {
+  const [names, setNames] = useState(groupNames);
+  useEffect(() => {
+    if (!active) return undefined;
+    let alive = true;
+    groupListeners.add(setNames);
+    loadWaGroups().then(() => { if (alive) setNames(groupNames); }).catch(() => undefined);
+    return () => { alive = false; groupListeners.delete(setNames); };
+  }, [active]);
+  return names;
+}
+
+/** Ganti semua ID grup di teks tujuan dengan pilihan baru; nomor biasa dibiarkan apa adanya. */
+function withGroups(text: string, groupIds: string[]): string {
+  const kept = text.split(/[,;\n]+/).map((v) => v.trim()).filter((v) => v && !isGroup(normalizeWaRecipient(v) ?? ''));
+  return [...kept, ...groupIds].join(', ');
+}
+
+/** Input tujuan WhatsApp (nomor dipisah koma) + tombol pilih grup + pratinjau. */
+export function WaRecipientsInput({ id, value, onChange, readOnly = false, canPickGroups, placeholder = '081234567890, 081398765432' }: {
+  id: string; value: string; onChange: (v: string) => void; readOnly?: boolean; canPickGroups: boolean; placeholder?: string;
+}) {
+  const [picking, setPicking] = useState(false);
+  const names = useWaGroupNames(canPickGroups && value.includes('@g.us'));
+  const groups = parseWaRecipients(value).valid.filter(isGroup);
+  return (
+    <>
+      <div className="row" style={{ flexWrap: 'nowrap' }}>
+        <input id={id} className="input mono" style={{ flex: 1, minWidth: 0 }} placeholder={placeholder} value={value}
+          onChange={(e) => onChange(e.target.value)} disabled={readOnly} />
+        {canPickGroups && !readOnly && (
+          <button type="button" className="btn sm nowrap" onClick={() => setPicking(true)} title="Pilih grup WhatsApp yang diikuti nomor pengirim">
+            👥 Pilih grup…
+          </button>
+        )}
+      </div>
+      <WaRecipientPreview value={value} names={names} />
+      {picking && (
+        <GroupPicker
+          selected={groups}
+          onClose={() => setPicking(false)}
+          onApply={(ids) => { onChange(withGroups(value, ids)); setPicking(false); }}
+        />
+      )}
+    </>
+  );
+}
+
+type GroupRow = WhatsAppGroup & { missing?: boolean };
+
+/** Daftar grup yang diikuti device GOWA; centang untuk dijadikan tujuan. */
+function GroupPicker({ selected, onClose, onApply }: {
+  selected: string[]; onClose: () => void; onApply: (groupIds: string[]) => void;
+}) {
+  const [groups, setGroups] = useState<WhatsAppGroup[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [q, setQ] = useState('');
+  const [picked, setPicked] = useState<string[]>(selected);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErr(null);
+    try {
+      setGroups(await loadWaGroups(true));
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const rows = useMemo<GroupRow[]>(() => {
+    const list = groups ?? [];
+    // Grup yang sudah jadi tujuan tapi tidak ada di daftar (mis. nomor pengirim sudah keluar) tetap ditampilkan.
+    const missing = groups === null ? [] : selected.filter((id) => !list.some((g) => g.id === id))
+      .map((id): GroupRow => ({ id, name: '', participants: null, announce: false, missing: true }));
+    const term = q.trim().toLowerCase();
+    return [...missing, ...list].filter((g) => !term || g.name.toLowerCase().includes(term) || g.id.includes(term));
+  }, [groups, selected, q]);
+
+  const toggle = (id: string) => setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+
+  return (
+    <Modal
+      title="Pilih grup WhatsApp"
+      size="lg"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="small muted" style={{ flex: 1 }}>{picked.length} grup dipilih</span>
+          <button type="button" className="btn" onClick={onClose}>Batal</button>
+          <button type="button" className="btn primary" onClick={() => onApply(picked)} disabled={!groups && !picked.length}>Terapkan</button>
+        </>
+      }
+    >
+      <div className="stack">
+        <div className="row" style={{ flexWrap: 'nowrap' }}>
+          <input className="input sm" style={{ flex: 1 }} placeholder="Cari nama grup…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Cari grup" />
+          <button type="button" className="btn sm" onClick={() => void load()} disabled={loading} aria-label="Muat ulang daftar grup">{loading ? <Spinner sm /> : '↻'}</button>
+        </div>
+        {err && <Callout kind="danger">{err}</Callout>}
+        {loading && !groups ? (
+          <div className="row muted small"><Spinner sm /> Mengambil daftar grup dari WhatsApp…</div>
+        ) : !groups ? null : rows.length === 0 ? (
+          <Empty>{q ? 'Tidak ada grup yang cocok.' : 'Nomor pengirim belum bergabung ke grup mana pun.'}</Empty>
+        ) : (
+          <div className="table-wrap" style={{ maxHeight: 380, overflowY: 'auto' }}>
+            <table className="table compact">
+              <thead><tr><th /><th>Grup</th><th className="num">Anggota</th><th>Catatan</th></tr></thead>
+              <tbody>
+                {rows.map((g) => (
+                  <tr key={g.id} onClick={() => toggle(g.id)} style={{ cursor: 'pointer' }} className={g.missing ? 'row-muted' : undefined}>
+                    <td>
+                      <input type="checkbox" aria-label={`Pilih ${g.name || g.id}`} checked={picked.includes(g.id)}
+                        onChange={() => toggle(g.id)} onClick={(e) => e.stopPropagation()} />
+                    </td>
+                    <td className="small">
+                      {g.name || <span className="muted">(tanpa nama)</span>}
+                      <div className="sub mono">{g.id}</div>
+                    </td>
+                    <td className="num small">{g.participants ?? '-'}</td>
+                    <td className="small">
+                      {g.missing
+                        ? <Badge tone="red" sm title="Grup ini tidak ada di daftar grup nomor pengirim">tidak ditemukan</Badge>
+                        : g.announce && <Badge tone="yellow" sm title="Hanya admin grup yang bisa mengirim pesan">hanya admin</Badge>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="small muted" style={{ margin: 0 }}>
+          Nomor pengirim (device GOWA yang dipakai) harus menjadi anggota grup. Grup bertanda <b>hanya admin</b> hanya bisa dikirimi
+          bila nomor pengirim adalah admin grup tersebut.
+        </p>
+      </div>
+    </Modal>
   );
 }
 
@@ -197,7 +377,9 @@ function DevicePicker({ current, onClose, onSaved }: {
     setBusy(deviceId ? 'pick' : 'auto');
     setErr(null);
     try {
-      onSaved(await api.put<WhatsAppState>('/whatsapp/device', { device_id: deviceId }));
+      const next = await api.put<WhatsAppState>('/whatsapp/device', { device_id: deviceId });
+      forgetWaGroups();
+      onSaved(next);
     } catch (e) {
       setErr(errorMessage(e));
     } finally {
@@ -468,6 +650,7 @@ function TestSend() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<WhatsAppTestResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const names = useWaGroupNames(!!result?.results.some((r) => isGroup(r.recipient)));
 
   const send = async () => {
     setBusy(true);
@@ -476,7 +659,7 @@ function TestSend() {
     try {
       const r = await api.post<WhatsAppTestResult>('/whatsapp/test', to.trim() ? { to } : {});
       setResult(r);
-      if (r.ok) toast.success(`Pesan uji terkirim ke ${r.results.length} nomor`);
+      if (r.ok) toast.success(`Pesan uji terkirim ke ${r.results.length} tujuan`);
     } catch (e) {
       setErr(errorMessage(e));
     } finally {
@@ -487,10 +670,9 @@ function TestSend() {
   return (
     <div className="stack">
       <div className="label">Uji kirim</div>
-      <Field label="Nomor uji (opsional)" htmlFor="wa-test-to" help="Kosongkan untuk mengirim ke semua nomor tujuan di bawah. Pisahkan beberapa nomor dengan koma.">
-        <input id="wa-test-to" className="input" inputMode="tel" placeholder="081234567890, 081398765432" value={to} onChange={(e) => setTo(e.target.value)} />
+      <Field label="Nomor / grup uji (opsional)" htmlFor="wa-test-to" help="Kosongkan untuk mengirim ke semua tujuan di bawah. Pisahkan beberapa nomor dengan koma.">
+        <WaRecipientsInput id="wa-test-to" value={to} onChange={setTo} canPickGroups />
       </Field>
-      <WaRecipientPreview value={to} />
       <div>
         <button type="button" className="btn sm" onClick={() => void send()} disabled={busy}>{busy ? <Spinner sm /> : '📨'} Kirim pesan uji</button>
       </div>
@@ -499,7 +681,7 @@ function TestSend() {
         <Callout kind={result.ok ? 'success' : 'danger'} title={result.ok ? 'Pesan uji terkirim' : 'Sebagian / semua gagal'}>
           <ul className="steps small">
             {result.results.map((r) => (
-              <li key={r.recipient}>{formatWaRecipient(r.recipient)}: {r.ok ? '✓ terkirim' : `✕ ${r.error}`}</li>
+              <li key={r.recipient}>{recipientLabel(r.recipient, names)}: {r.ok ? '✓ terkirim' : `✕ ${r.error}`}</li>
             ))}
           </ul>
         </Callout>
@@ -521,12 +703,13 @@ export function WhatsAppMessagesCard({ isAdmin, transactionId, title = 'Riwayat 
     status: status || undefined, kind: kind || undefined, transaction_id: transactionId, page, page_size: transactionId ? 50 : 25,
   }, { poll: true });
   const [retrying, setRetrying] = useState<string | null>(null);
+  const names = useWaGroupNames(isAdmin && !!list.data?.data.some((m) => isGroup(m.recipient)));
 
   const retry = async (m: WhatsAppMessage) => {
     setRetrying(m.id);
     try {
       await api.post(`/whatsapp/messages/${m.id}/retry`);
-      toast.success(`Pesan ke ${formatWaRecipient(m.recipient)} dijadwalkan ulang`);
+      toast.success(`Pesan ke ${recipientLabel(m.recipient, names)} dijadwalkan ulang`);
       setTimeout(() => void list.reload(), 1500);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -575,7 +758,7 @@ export function WhatsAppMessagesCard({ isAdmin, transactionId, title = 'Riwayat 
                           {m.transaction_id && m.transaction_code && <div className="sub"><Link href={routes.transaction(m.transaction_id)}>{m.transaction_code}</Link></div>}
                         </td>
                       )}
-                      <td className="nowrap small mono">{formatWaRecipient(m.recipient)}</td>
+                      <td className="nowrap small mono" title={m.recipient}>{recipientLabel(m.recipient, names)}</td>
                       <td><WaStatusBadge status={m.status} /></td>
                       <td className="num">{m.attempts}/{m.max_attempts}</td>
                       <td className="nowrap small">{m.sent_at ? <>✓ {dateTime(m.sent_at)}</> : m.status === 'DEAD' ? '-' : dateTime(m.next_attempt_at)}</td>

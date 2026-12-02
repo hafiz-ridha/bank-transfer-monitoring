@@ -4,7 +4,7 @@
 // Device dibuat otomatis (btm-xxxxxx) atau dipilih admin dari device yang sudah ada di server GOWA.
 import crypto from 'node:crypto';
 import { badRequest } from '../lib/util.js';
-import { normalizeWaRecipient, toJid } from '../lib/phone.js';
+import { isWaGroup, normalizeWaRecipient, toJid } from '../lib/phone.js';
 
 const KEYS = {
   baseUrl: 'gowa.base_url', username: 'gowa.username', password: 'gowa.password',
@@ -349,6 +349,30 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
     return { pair_code: r.pair_code, phone, device_id: id || null };
   }
 
+  /**
+   * Grup WhatsApp yang diikuti device ini (maks. 500, batas protokol WhatsApp) untuk dipilih sebagai tujuan.
+   * GOWA mengembalikan types.GroupInfo whatsmeow apa adanya (field PascalCase: JID, Name, ParticipantCount, …).
+   */
+  async function listGroups() {
+    const r = await call('/user/my/groups');
+    const list = Array.isArray(r?.data) ? r.data : [];
+    return list.map((g) => {
+      const id = normalizeWaRecipient(String(g.JID ?? g.jid ?? ''));
+      const participants = Number.isFinite(g.ParticipantCount) && g.ParticipantCount > 0
+        ? g.ParticipantCount
+        : (Array.isArray(g.Participants) ? g.Participants.length : null);
+      return {
+        id,
+        name: String(g.Name ?? g.name ?? '').trim(),
+        participants,
+        // Grup "hanya admin yang bisa mengirim pesan": kiriman gagal bila nomor pengirim bukan admin grup.
+        announce: Boolean(g.IsAnnounce),
+      };
+    })
+      .filter((g) => g.id && isWaGroup(g.id))
+      .sort((x, y) => (x.name || x.id).localeCompare(y.name || y.id, 'id'));
+  }
+
   const logout = () => call('/app/logout');
   const reconnect = () => call('/app/reconnect');
 
@@ -359,7 +383,7 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
   }
 
   return {
-    configured, view, saveConnection, status, ownDeviceId, serverDevices, assertDeviceExists, setDevice, loginWithQr, loginWithCode, logout, reconnect, sendText,
+    configured, view, saveConnection, status, ownDeviceId, serverDevices, assertDeviceExists, setDevice, loginWithQr, loginWithCode, listGroups, logout, reconnect, sendText,
     backoffRemaining, resetCaches,
   };
 }

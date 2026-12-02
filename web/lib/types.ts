@@ -574,6 +574,15 @@ export interface WhatsAppServerDevice {
   current: boolean;
 }
 
+/** Grup WhatsApp yang diikuti device GOWA (GET /whatsapp/groups). */
+export interface WhatsAppGroup {
+  id: string;
+  name: string;
+  participants: number | null;
+  /** true = hanya admin grup yang boleh mengirim pesan. */
+  announce: boolean;
+}
+
 export interface WhatsAppServerDevices {
   legacy: boolean;
   current: string | null;

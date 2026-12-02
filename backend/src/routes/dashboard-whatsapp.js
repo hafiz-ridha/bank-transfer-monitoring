@@ -53,6 +53,9 @@ export default async function dashboardWhatsAppRoutes(app) {
   // Device yang ada di server GOWA (untuk dipilih admin).
   app.get('/whatsapp/devices', adminOnly, async () => viaGowa(() => gowa.serverDevices()));
 
+  // Grup WhatsApp yang diikuti device terpilih (untuk dijadikan tujuan notifikasi).
+  app.get('/whatsapp/groups', adminOnly, async () => ({ data: await viaGowa(() => gowa.listGroups()) }));
+
   // Pilih device yang sudah ada di server GOWA ({ device_id }) atau kembali ke device otomatis ({ device_id: null }).
   app.put('/whatsapp/device', {
     ...adminOnly,
