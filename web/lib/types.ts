@@ -559,7 +559,26 @@ export interface WhatsAppConnection {
   password_set: boolean;
   source: { base_url: '' | 'app' | 'env'; username: '' | 'app' | 'env'; password: '' | 'app' | 'env' };
   device_id: string | null;
+  /** auto = dibuat aplikasi (btm-…); manual = dipilih dari device yang sudah ada di server GOWA. */
+  device_mode: 'auto' | 'manual';
   configured: boolean;
+}
+
+export interface WhatsAppServerDevice {
+  id: string;
+  phone_number: string;
+  display_name: string;
+  state: string;
+  jid: string;
+  created_at: ISODate | null;
+  current: boolean;
+}
+
+export interface WhatsAppServerDevices {
+  legacy: boolean;
+  current: string | null;
+  device_mode: 'auto' | 'manual';
+  data: WhatsAppServerDevice[];
 }
 
 export interface WhatsAppState {

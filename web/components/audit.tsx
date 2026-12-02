@@ -36,6 +36,7 @@ export const AUDIT_ACTION: Record<string, string> = {
   'pos.order_unmatch': 'Tautan dilepas dari POS',
   'transaction.pos_release': 'Dilepas dari order POS (pembayaran dihapus di POS)',
   'whatsapp.connection_update': 'Koneksi GOWA diubah',
+  'whatsapp.device_select': 'Device GOWA diganti',
   'whatsapp.login': 'Perangkat WhatsApp ditautkan',
   'whatsapp.reconnect': 'WhatsApp disambungkan ulang',
   'whatsapp.logout': 'Perangkat WhatsApp diputus',

@@ -95,7 +95,7 @@ location / {
 4. **Pengaturan > API**: buat API key untuk POS (ditampilkan sekali).
 5. **Pengaturan > Webhook**: isi URL webhook POS, *Rotate secret* (berikan ke tim POS), aktifkan, *Kirim tes*.
 6. **Pengaturan > Alert** (opsional Telegram): isi `TELEGRAM_BOT_TOKEN` di `.env` backend, lalu chat ID & aktifkan di dashboard.
-7. **Pengaturan > Notifikasi WhatsApp** (opsional, server GOWA sendiri): isi URL + Basic Auth server GOWA → **Simpan & tes koneksi** → **Tautkan dengan scan QR** (atau kode) dari HP nomor pengirim → isi nomor tujuan (pisahkan koma, otomatis jadi 62…) → aktifkan *Kirim WhatsApp setiap ada transaksi masuk* / *alert perangkat* → **Kirim pesan uji**.
+7. **Pengaturan > Notifikasi WhatsApp** (opsional, server GOWA sendiri): isi URL + Basic Auth server GOWA → **Simpan & tes koneksi** → **Tautkan dengan scan QR** (atau kode) dari HP nomor pengirim — atau **Ganti device…** untuk memakai device yang sudah login di server GOWA → isi nomor tujuan (pisahkan koma, otomatis jadi 62…) → aktifkan *Kirim WhatsApp setiap ada transaksi masuk* / *alert perangkat* → **Kirim pesan uji**.
 7. Tambah user operator di menu **Pengguna**.
 
 ## 7. Backup & restore (PRD §11)

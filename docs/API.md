@@ -226,8 +226,10 @@ Boolean kondisi bisa `null` (belum dilaporkan).
 | `POST /settings/webhook/test` | admin | `{ ok, status_code, error, response, duration_ms, event_id }` |
 | `GET /webhook-deliveries?status=` | semua | berhalaman; `{ id, event_id, event_type, status, attempts, max_attempts, next_attempt_at, last_attempt_at, delivered_at, last_status_code, last_error, attempt_log, payload, pos_order_id, transaction_code, created_at }` |
 | `POST /webhook-deliveries/:id/retry` | admin | kirim ulang |
-| `GET /whatsapp/state` | admin | `{ connection: { base_url, username, password_set, source, device_id, configured }, configured, ok, connected, logged_in, jid, device_id, legacy, error }`. Status perangkat diambil langsung dari GOWA |
+| `GET /whatsapp/state` | admin | `{ connection: { base_url, username, password_set, source, device_id, device_mode (auto/manual), configured }, configured, ok, connected, logged_in, jid, device_id, legacy, error }`. Status perangkat diambil langsung dari GOWA |
 | `PUT /whatsapp/connection` `{ base_url?, username?, password? }` | admin | simpan URL & Basic Auth server GOWA (password `""` = tidak diubah, `null` = hapus → kembali ke `.env`). Password tidak pernah dikembalikan & tidak dicatat di audit. Respons = `/whatsapp/state` |
+| `GET /whatsapp/devices` | admin | device yang ada di server GOWA: `{ legacy, current, device_mode, data: [{ id, phone_number, display_name, state (logged_in/connected/connecting/disconnected), jid, created_at, current }] }` |
+| `PUT /whatsapp/device` `{ device_id }` | admin | pakai device yang sudah ada di server GOWA (`device_mode: manual`; harus ada di `GET /whatsapp/devices`, selain itu 400), atau `device_id: null` = buat ID otomatis baru `btm-xxxxxx`. Respons = `/whatsapp/state` |
 | `POST /whatsapp/login/qr` | admin | `{ qr_image (data URL PNG), qr_error, duration, device_id }` — device aplikasi (`btm-xxxxxx`) dibuat otomatis di GOWA bila belum ada |
 | `POST /whatsapp/login/code` `{ phone }` | admin | `{ pair_code, phone, device_id }` — tautkan dengan nomor telepon |
 | `POST /whatsapp/reconnect` · `POST /whatsapp/logout` | admin | respons = `/whatsapp/state` |
@@ -270,7 +272,7 @@ Kunci pengaturan (grup): `general.*` (timezone, business_name) · `device.*` (he
 ### Notifikasi WhatsApp (GOWA)
 
 - Pesan dikirim lewat server [go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice) milik sendiri (Basic Auth). URL/username/password diatur di **Pengaturan → Koneksi WhatsApp**; `GOWA_BASE_URL`, `GOWA_USERNAME`, `GOWA_PASSWORD` di `.env` hanya dipakai bila dashboard kosong.
-- Aplikasi memakai device GOWA miliknya sendiri (`btm-xxxxxx`, header `X-Device-Id`, GOWA v8+ multi-device) sehingga aman dipakai bersama aplikasi lain di server GOWA yang sama. GOWA versi lama tanpa `/devices` tetap didukung.
+- Default: aplikasi memakai device GOWA miliknya sendiri (`btm-xxxxxx`, header `X-Device-Id`, GOWA v8+ multi-device) sehingga aman dipakai bersama aplikasi lain di server GOWA yang sama. Admin bisa memilih / mengetik device yang **sudah ada** di server GOWA (**Ganti device…**); pesan BTM lalu keluar dari nomor WhatsApp device tersebut, dan "Putuskan perangkat" juga memutus aplikasi lain yang memakainya. GOWA versi lama tanpa `/devices` tetap didukung (tanpa pemilihan device).
 - `whatsapp.transaction_recipients` / `whatsapp.alert_recipients`: teks dipisah koma (atau array). Nomor otomatis dinormalkan ke format internasional: `0812-3456-7890`, `+62 812 3456 7890`, `812…` → `6281234567890`. Nomor negara lain ditulis dengan `+` (mis. `+60 12…`). ID grup `…@g.us` diterima apa adanya. Maks. 20 nomor; nomor tidak valid → 400.
 - Transaksi masuk: pesan ditulis ke outbox `whatsapp_messages` dalam transaksi DB yang sama dengan penyimpanan transaksi, lalu dikirim worker segera (retry 30 dtk → 30 mnt, maks. 6 percobaan, lalu `DEAD`; bisa dikirim ulang manual). Satu transaksi hanya dikirim sekali per nomor.
 - Alert perangkat dikirim ke `whatsapp.alert_recipients` (bersama Telegram bila aktif); `alerts.repeat_minutes` berlaku untuk keduanya.

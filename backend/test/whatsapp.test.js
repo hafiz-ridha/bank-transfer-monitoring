@@ -216,3 +216,47 @@ test('alert perangkat & pesan uji', async () => {
   assert.equal(log.data[0].status, 'SENT');
   assert.equal((await h.call('POST', '/api/v1/whatsapp/test', { headers: h.admin, body: { to: 'budi' } })).status, 400);
 });
+
+test('pilih device yang sudah ada di server GOWA', async () => {
+  gowa.reset();
+  gowa.devices.push({ id: 'syiar-abc123', phone_number: '6281200002222', display_name: 'Syiar Masjid', state: 'logged_in', jid: '6281200002222:5@s.whatsapp.net', created_at: '2026-11-01T00:00:00Z' });
+  const auto = (await h.call('GET', '/api/v1/whatsapp/state', { headers: h.admin })).body.device_id;
+
+  const list = await h.call('GET', '/api/v1/whatsapp/devices', { headers: h.admin });
+  assert.equal(list.status, 200, JSON.stringify(list.body));
+  assert.equal(list.body.legacy, false);
+  assert.equal(list.body.device_mode, 'auto');
+  assert.deepEqual(list.body.data.map((d) => [d.id, d.current]), [[auto, true], ['syiar-abc123', false]]);
+  assert.equal(list.body.data[1].phone_number, '6281200002222');
+  assert.equal((await h.call('GET', '/api/v1/whatsapp/devices', { headers: op })).status, 403);
+  assert.equal((await h.call('PUT', '/api/v1/whatsapp/device', { headers: op, body: { device_id: 'syiar-abc123' } })).status, 403);
+
+  const missing = await h.call('PUT', '/api/v1/whatsapp/device', { headers: h.admin, body: { device_id: 'tidak-ada' } });
+  assert.equal(missing.status, 400);
+  assert.match(missing.body.error.message, /tidak ada di server GOWA/);
+  assert.equal((await h.call('PUT', '/api/v1/whatsapp/device', { headers: h.admin, body: { device_id: 'a b' } })).status, 400);
+
+  const picked = await h.call('PUT', '/api/v1/whatsapp/device', { headers: h.admin, body: { device_id: 'syiar-abc123' } });
+  assert.equal(picked.status, 200, JSON.stringify(picked.body));
+  assert.equal(picked.body.device_id, 'syiar-abc123');
+  assert.equal(picked.body.connection.device_mode, 'manual');
+  assert.equal(picked.body.ok, true);
+  const t = await h.call('POST', '/api/v1/whatsapp/test', { headers: h.admin, body: { to: '0857 0000 1111' } });
+  assert.equal(t.body.ok, true);
+  assert.equal(gowa.sent.at(-1).device, 'syiar-abc123');
+  const auditLog = await h.call('GET', '/api/v1/audit-logs?action=whatsapp.device_select', { headers: h.admin });
+  assert.ok(auditLog.body.data.some((a) => a.after?.device_id === 'syiar-abc123'));
+
+  // Device manual dihapus dari server -> pesan jelas
+  gowa.devices.splice(gowa.devices.findIndex((d) => d.id === 'syiar-abc123'), 1);
+  const gone = await h.call('GET', '/api/v1/whatsapp/state', { headers: h.admin });
+  assert.equal(gone.body.ok, false);
+  assert.match(gone.body.error, /syiar-abc123" tidak ditemukan/);
+
+  // Kembali ke device otomatis baru
+  const back = await h.call('PUT', '/api/v1/whatsapp/device', { headers: h.admin, body: { device_id: null } });
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  assert.equal(back.body.connection.device_mode, 'auto');
+  assert.match(back.body.device_id, /^btm-[0-9a-f]{6}$/);
+  assert.notEqual(back.body.device_id, auto);
+});

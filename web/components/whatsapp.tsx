@@ -3,14 +3,16 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useToast } from './toast';
-import { Badge, Callout, Card, ConfirmModal, DataState, Empty, Field, Pagination, Spinner } from './ui';
+import { Badge, Callout, Card, ConfirmModal, DataState, Empty, Field, Modal, Pagination, Spinner } from './ui';
 import { api, errorMessage } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 import { WA_KIND, WA_STATUS } from '@/lib/labels';
 import { formatWaRecipient, parseWaRecipients } from '@/lib/phone';
 import { routes } from '@/lib/routes';
-import type { Paged, WhatsAppMessage, WhatsAppMessageStatus, WhatsAppQr, WhatsAppState, WhatsAppTestResult } from '@/lib/types';
+import type {
+  Paged, WhatsAppMessage, WhatsAppMessageStatus, WhatsAppQr, WhatsAppServerDevices, WhatsAppState, WhatsAppTestResult,
+} from '@/lib/types';
 
 const SOURCE_LABEL = { app: 'diatur di dashboard', env: 'dari .env server', '': 'belum diatur' } as const;
 
@@ -45,6 +47,7 @@ export function WhatsAppConnectionCard({ isAdmin }: { isAdmin: boolean }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [picker, setPicker] = useState(false);
 
   if (!isAdmin) {
     return (
@@ -89,10 +92,22 @@ export function WhatsAppConnectionCard({ isAdmin }: { isAdmin: boolean }) {
                 <dd>
                   {st.ok ? <>Terhubung sebagai <b>{jidNumber(st.jid) || st.jid}</b></> : st.error ?? '-'}
                 </dd>
-                <dt>Perangkat aplikasi ini</dt>
+                <dt>Device GOWA</dt>
                 <dd>
-                  {st.legacy ? <span className="muted">GOWA versi lama (tanpa multi-device)</span> : <code>{st.device_id ?? '-'}</code>}
-                  <div className="small muted">Dibuat otomatis & tidak bisa diubah. Aplikasi hanya memakai device ini, tidak pernah device lain di server GOWA.</div>
+                  {st.legacy ? <span className="muted">GOWA versi lama (tanpa multi-device)</span> : (
+                    <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <code>{st.device_id ?? '-'}</code>
+                      {st.connection.device_mode === 'manual'
+                        ? <Badge tone="purple" sm>dipilih dari server GOWA</Badge>
+                        : <Badge tone="gray" sm>otomatis</Badge>}
+                      {st.configured && <button type="button" className="btn xs" onClick={() => setPicker(true)}>Ganti device…</button>}
+                    </div>
+                  )}
+                  <div className="small muted">
+                    {st.connection.device_mode === 'manual'
+                      ? 'Memakai device yang sudah ada di server GOWA. Device ini bisa juga dipakai aplikasi lain (pesan keluar dari nomor yang sama).'
+                      : 'Dibuat otomatis khusus aplikasi ini, sehingga tidak bentrok dengan aplikasi lain di server GOWA. Bisa diganti ke device yang sudah ada.'}
+                  </div>
                 </dd>
               </dl>
               {st.configured && (
@@ -135,6 +150,9 @@ export function WhatsAppConnectionCard({ isAdmin }: { isAdmin: boolean }) {
           withNote={false}
           confirmLabel="Putuskan"
           description="Perangkat aplikasi ini logout dari WhatsApp. Notifikasi transaksi & alert tidak terkirim (masuk antrean lalu gagal) sampai perangkat ditautkan lagi."
+          warning={s?.connection.device_mode === 'manual'
+            ? <>Device <code>{s.device_id}</code> dipilih dari server GOWA dan mungkin dipakai aplikasi lain — aplikasi tersebut juga ikut terputus.</>
+            : undefined}
           onClose={() => setConfirmLogout(false)}
           onConfirm={async () => {
             state.setData(await api.post<WhatsAppState>('/whatsapp/logout'));
@@ -142,7 +160,120 @@ export function WhatsAppConnectionCard({ isAdmin }: { isAdmin: boolean }) {
           }}
         />
       )}
+      {picker && s && (
+        <DevicePicker
+          current={s.device_id}
+          onClose={() => setPicker(false)}
+          onSaved={(fresh) => {
+            state.setData(fresh);
+            setPicker(false);
+            toast.success(`Device GOWA diganti ke ${fresh.device_id}`);
+          }}
+        />
+      )}
     </Card>
+  );
+}
+
+const DEVICE_STATE: Record<string, { label: string; tone: 'green' | 'blue' | 'gray' | 'yellow' }> = {
+  logged_in: { label: 'Login', tone: 'green' },
+  connected: { label: 'Terhubung (belum login)', tone: 'blue' },
+  connecting: { label: 'Menghubungkan', tone: 'yellow' },
+  disconnected: { label: 'Terputus', tone: 'gray' },
+};
+
+/** Pilih device yang sudah ada di server GOWA, ketik ID-nya, atau buat device otomatis baru. */
+function DevicePicker({ current, onClose, onSaved }: {
+  current: string | null; onClose: () => void; onSaved: (s: WhatsAppState) => void;
+}) {
+  const list = useApi<WhatsAppServerDevices>('/whatsapp/devices');
+  const [selected, setSelected] = useState(current ?? '');
+  const [busy, setBusy] = useState<'pick' | 'auto' | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const id = selected.trim();
+  const known = list.data?.data.find((d) => d.id === id);
+
+  const save = async (deviceId: string | null) => {
+    setBusy(deviceId ? 'pick' : 'auto');
+    setErr(null);
+    try {
+      onSaved(await api.put<WhatsAppState>('/whatsapp/device', { device_id: deviceId }));
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal
+      title="Pilih device GOWA"
+      size="lg"
+      onClose={() => { if (!busy) onClose(); }}
+      closeOnBackdrop={!busy}
+      footer={
+        <>
+          <button type="button" className="btn ghost" onClick={() => void save(null)} disabled={!!busy}
+            title="Buat ID device baru khusus aplikasi ini (btm-…), lalu tautkan lewat Scan QR / Kode">
+            {busy === 'auto' && <Spinner sm />} Buat device otomatis baru
+          </button>
+          <span className="grow" style={{ flex: 1 }} />
+          <button type="button" className="btn" onClick={onClose} disabled={!!busy}>Batal</button>
+          <button type="button" className="btn primary" onClick={() => void save(id)} disabled={!!busy || !id || id === current}>
+            {busy === 'pick' && <Spinner sm />} Gunakan device ini
+          </button>
+        </>
+      }
+    >
+      <div className="stack">
+        <DataState state={list}>
+          {(d) => d.legacy ? (
+            <Callout kind="warn">Server GOWA ini versi lama (tanpa multi-device) sehingga device tidak bisa dipilih.</Callout>
+          ) : d.data.length === 0 ? (
+            <Empty>Belum ada device di server GOWA.</Empty>
+          ) : (
+            <div className="table-wrap">
+              <table className="table compact">
+                <thead><tr><th /><th>ID device</th><th>Nomor / nama</th><th>Status</th><th>Dibuat</th></tr></thead>
+                <tbody>
+                  {d.data.map((dev) => {
+                    const st = DEVICE_STATE[dev.state] ?? { label: dev.state || '-', tone: 'gray' as const };
+                    return (
+                      <tr key={dev.id} onClick={() => setSelected(dev.id)} style={{ cursor: 'pointer' }} className={dev.id === id ? 'row-warn' : undefined}>
+                        <td><input type="radio" name="gowa-device" aria-label={`Pilih ${dev.id}`} checked={dev.id === id} onChange={() => setSelected(dev.id)} /></td>
+                        <td className="mono small">
+                          {dev.id}
+                          {dev.current && <> <Badge tone="blue" sm>dipakai sekarang</Badge></>}
+                        </td>
+                        <td className="small">
+                          {dev.phone_number ? formatWaRecipient(dev.phone_number) : <span className="muted">belum login</span>}
+                          {dev.display_name && <div className="sub">{dev.display_name}</div>}
+                        </td>
+                        <td><Badge tone={st.tone} sm>{st.label}</Badge></td>
+                        <td className="nowrap small">{dateTime(dev.created_at, false)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </DataState>
+        <Field label="ID device" htmlFor="gowa-device-id" help="Pilih dari tabel atau ketik ID device yang sudah ada di server GOWA.">
+          <input id="gowa-device-id" className="input mono" autoComplete="off" value={selected} onChange={(e) => setSelected(e.target.value)} placeholder="mis. syiar-masjid-1a2b3c" />
+        </Field>
+        {id && id !== current && !/^btm-/.test(id) && (
+          <Callout kind="warn">
+            Device <code>{id}</code> {known?.phone_number ? <>({formatWaRecipient(known.phone_number)}) </> : null}mungkin dipakai aplikasi lain.
+            Notifikasi BTM akan keluar dari nomor WhatsApp yang sama, dan tombol “Putuskan perangkat” di sini juga memutus aplikasi tersebut.
+          </Callout>
+        )}
+        {known && known.state !== 'logged_in' && id !== current && (
+          <Callout kind="info">Device ini belum login. Setelah dipilih, tautkan lewat “Tautkan dengan scan QR” atau “Tautkan dengan kode”.</Callout>
+        )}
+        {err && <Callout kind="danger">{err}</Callout>}
+      </div>
+    </Modal>
   );
 }
 

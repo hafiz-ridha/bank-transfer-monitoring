@@ -50,6 +50,35 @@ export default async function dashboardWhatsAppRoutes(app) {
     return state();
   });
 
+  // Device yang ada di server GOWA (untuk dipilih admin).
+  app.get('/whatsapp/devices', adminOnly, async () => viaGowa(() => gowa.serverDevices()));
+
+  // Pilih device yang sudah ada di server GOWA ({ device_id }) atau kembali ke device otomatis ({ device_id: null }).
+  app.put('/whatsapp/device', {
+    ...adminOnly,
+    schema: {
+      body: {
+        type: 'object',
+        required: ['device_id'],
+        additionalProperties: false,
+        properties: { device_id: { type: ['string', 'null'], maxLength: 100 } },
+      },
+    },
+  }, async (req) => {
+    const target = typeof req.body.device_id === 'string' && req.body.device_id.trim() ? req.body.device_id.trim() : null;
+    if (target) await viaGowa(() => gowa.assertDeviceExists(target));
+    const before = await gowa.view();
+    await db.tx(async (tx) => {
+      const after = await gowa.setDevice(target, req.user.id, tx);
+      await audit(tx, {
+        actor: userActor(req.user), action: 'whatsapp.device_select', entityType: 'settings', entityId: 'gowa',
+        before: { device_id: before.device_id, device_mode: before.device_mode }, after, req,
+      });
+    });
+    gowa.resetCaches();
+    return state();
+  });
+
   const logAction = (req, action, after) => audit(db, {
     actor: userActor(req.user), action, entityType: 'settings', entityId: 'gowa', after, req,
   });

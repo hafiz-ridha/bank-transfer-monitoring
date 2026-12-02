@@ -1,13 +1,21 @@
 // Klien server GOWA (github.com/aldinokemal/go-whatsapp-web-multidevice), pola sama dengan Syiar Masjid:
-// URL + Basic Auth diatur dari dashboard (fallback .env), aplikasi memakai device miliknya sendiri
-// (GOWA v8+ multi-device, header X-Device-Id) dan ditautkan lewat scan QR / kode pairing.
+// URL + Basic Auth diatur dari dashboard (fallback .env), aplikasi memakai satu device GOWA
+// (GOWA v8+ multi-device, header X-Device-Id) yang ditautkan lewat scan QR / kode pairing.
+// Device dibuat otomatis (btm-xxxxxx) atau dipilih admin dari device yang sudah ada di server GOWA.
 import crypto from 'node:crypto';
 import { badRequest } from '../lib/util.js';
 import { normalizeWaRecipient, toJid } from '../lib/phone.js';
 
-const KEYS = { baseUrl: 'gowa.base_url', username: 'gowa.username', password: 'gowa.password', deviceId: 'gowa.device_id' };
+const KEYS = {
+  baseUrl: 'gowa.base_url', username: 'gowa.username', password: 'gowa.password',
+  deviceId: 'gowa.device_id', deviceMode: 'gowa.device_mode',
+};
 const DEVICE_PREFIX = 'btm';
+const DEVICE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,99}$/;
 const NO_DEVICE_MSG = 'Belum ada perangkat WhatsApp untuk aplikasi ini. Tautkan lewat "Scan QR" atau "Kode pairing".';
+const missingDeviceMsg = (id) => `Device "${id}" tidak ditemukan di server GOWA. Pilih device lain, atau tautkan lewat "Scan QR" / "Kode pairing" untuk membuatnya ulang.`;
+
+const deviceIdOf = (d) => String(d?.id ?? d?.device_id ?? '');
 
 const isHttpUrl = (s) => {
   try {
@@ -45,6 +53,8 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
       username: username.value,
       password: password.value,
       deviceId: s[KEYS.deviceId] ? String(s[KEYS.deviceId]) : '',
+      // auto = dibuat aplikasi; manual = dipilih admin dari device yang sudah ada (bisa dipakai aplikasi lain).
+      deviceMode: s[KEYS.deviceMode] === 'manual' ? 'manual' : 'auto',
       source: { base_url: baseUrl.source, username: username.source, password: password.source },
     };
     connAt = Date.now();
@@ -72,6 +82,7 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
       password_set: Boolean(c.password),
       source: c.source,
       device_id: c.deviceId || null,
+      device_mode: c.deviceMode,
       configured: Boolean(c.baseUrl && c.username && c.password),
     };
   }
@@ -152,10 +163,10 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
     return json.results ?? {};
   }
 
-  /* ---------- device milik aplikasi (GOWA v8+ multi-device) ---------- */
+  /* ---------- device yang dipakai aplikasi (GOWA v8+ multi-device) ---------- */
 
-  // Dibuat sekali (btm-xxxxxx) dan tidak bisa diubah dari dashboard, sehingga aplikasi TIDAK PERNAH
-  // memakai device lain di server GOWA yang dipakai bersama aplikasi lain (mis. Syiar Masjid).
+  // Default: dibuat sekali (btm-xxxxxx) sehingga tidak bentrok dengan aplikasi lain di server GOWA
+  // yang sama (mis. Syiar Masjid). Admin bisa memilih device lain yang sudah ada (mode manual).
   async function ownDeviceId() {
     const c = await conn();
     if (c.deviceId) return c.deviceId;
@@ -179,11 +190,11 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
   }
 
   // Hasil: id device milik aplikasi, '' untuk GOWA lama tanpa multi-device, atau null bila
-  // device aplikasi belum ada di server (dibuat bila create=true).
-  async function resolveDevice({ create = false } = {}) {
+  // device aplikasi belum ada di server (dibuat bila create=true). fresh=true mengabaikan cache.
+  async function resolveDevice({ create = false, fresh = false } = {}) {
     const c = await conn();
-    const key = `${c.baseUrl}|${c.username}`;
-    if (deviceCache.key === key && (deviceCache.id || deviceCache.legacy) && Date.now() - deviceCache.at < 5 * 60_000) return deviceCache.id;
+    const key = `${c.baseUrl}|${c.username}|${c.deviceId}`;
+    if (!fresh && deviceCache.key === key && (deviceCache.id || deviceCache.legacy) && Date.now() - deviceCache.at < 5 * 60_000) return deviceCache.id;
 
     const devices = await listDevices();
     if (devices === null) {
@@ -191,7 +202,7 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
       return '';
     }
     const own = await ownDeviceId();
-    if (!devices.some((d) => (d.id ?? d.device_id) === own)) {
+    if (!devices.some((d) => deviceIdOf(d) === own)) {
       if (!create) return null;
       await request('/devices', { method: 'POST', body: { device_id: own } });
     }
@@ -199,10 +210,56 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
     return own;
   }
 
+  const noDeviceMsg = async () => {
+    const c = await conn();
+    return c.deviceMode === 'manual' ? missingDeviceMsg(c.deviceId) : NO_DEVICE_MSG;
+  };
+
   async function call(path, opts = {}) {
     const deviceId = await resolveDevice();
-    if (deviceId === null) throw Object.assign(badRequest(NO_DEVICE_MSG), { noDevice: true });
+    if (deviceId === null) throw Object.assign(badRequest(await noDeviceMsg()), { noDevice: true });
     return request(path, { ...opts, deviceId });
+  }
+
+  /** Daftar device di server GOWA untuk dipilih admin. legacy=true bila GOWA tanpa multi-device. */
+  async function serverDevices() {
+    const list = await listDevices();
+    const c = await conn();
+    if (list === null) return { legacy: true, current: c.deviceId || null, device_mode: c.deviceMode, data: [] };
+    const data = list.map((d) => {
+      const jid = String(d.jid ?? '');
+      return {
+        id: deviceIdOf(d),
+        phone_number: String(d.phone_number || jid.split('@')[0].split(':')[0] || ''),
+        display_name: d.display_name || '',
+        state: d.state || '',
+        jid,
+        created_at: d.created_at ?? null,
+        current: deviceIdOf(d) === c.deviceId,
+      };
+    }).filter((d) => d.id);
+    return { legacy: false, current: c.deviceId || null, device_mode: c.deviceMode, data };
+  }
+
+  /** Validasi sebelum memilih device yang sudah ada (dipanggil di luar transaksi DB). */
+  async function assertDeviceExists(deviceId) {
+    if (!DEVICE_ID_RE.test(deviceId)) throw badRequest('ID device tidak valid (huruf, angka, . _ - : @ +; maks. 100 karakter)');
+    const list = await listDevices();
+    if (list === null) throw badRequest('Server GOWA ini versi lama (tanpa multi-device); pemilihan device tidak didukung.');
+    if (!list.some((d) => deviceIdOf(d) === deviceId)) throw badRequest(`Device "${deviceId}" tidak ada di server GOWA.`);
+  }
+
+  /**
+   * Menyimpan device yang dipakai: id yang sudah ada (mode manual), atau null = buat ID baru otomatis (btm-xxxxxx).
+   * Device otomatis baru dibuat di server GOWA saat "Scan QR" / "Kode pairing".
+   */
+  async function setDevice(deviceId, userId, dbx = db) {
+    const id = deviceId ?? `${DEVICE_PREFIX}-${crypto.randomBytes(3).toString('hex')}`;
+    const mode = deviceId ? 'manual' : 'auto';
+    await putSetting(dbx, KEYS.deviceId, id, userId);
+    await putSetting(dbx, KEYS.deviceMode, mode, userId);
+    resetCaches();
+    return { device_id: id, device_mode: mode };
   }
 
   /* ---------- status, login, kirim ---------- */
@@ -213,8 +270,9 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
     const base = { configured: v.configured, ok: false, connected: false, logged_in: false, jid: '', device_id: v.device_id, legacy: false, error: null };
     if (!v.configured) return { ...base, error: 'Koneksi GOWA belum diatur' };
     try {
-      const deviceId = await resolveDevice();
-      if (deviceId === null) return { ...base, device_id: await ownDeviceId(), error: NO_DEVICE_MSG };
+      // Cek status selalu memeriksa ulang daftar device (device bisa dihapus dari server GOWA).
+      const deviceId = await resolveDevice({ fresh: true });
+      if (deviceId === null) return { ...base, device_id: await ownDeviceId(), error: await noDeviceMsg() };
       const r = await request('/app/status', { deviceId, timeoutMs: 15_000 });
       const connected = Boolean(r.is_connected);
       const loggedIn = Boolean(r.is_logged_in);
@@ -301,7 +359,7 @@ export function createGowaClient({ db, config = {}, log, fetchImpl = globalThis.
   }
 
   return {
-    configured, view, saveConnection, status, ownDeviceId, loginWithQr, loginWithCode, logout, reconnect, sendText,
+    configured, view, saveConnection, status, ownDeviceId, serverDevices, assertDeviceExists, setDevice, loginWithQr, loginWithCode, logout, reconnect, sendText,
     backoffRemaining, resetCaches,
   };
 }
