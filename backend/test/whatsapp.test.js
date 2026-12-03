@@ -73,11 +73,12 @@ test('nomor tujuan otomatis dikonversi ke format internasional', () => {
   assert.deepEqual(parseWaRecipients('0812-3456-7890, +62 813 1111 2222; 081234567890\n'), { valid: ['6281234567890', '6281311112222'], invalid: [] });
   const msg = transactionMessage(
     { id: 'abc', transaction_code: 'TRX-000009', amount: 1250000, sender_name: 'BUDI', bank_code: 'BCA', account_alias: 'BCA Utama', received_time: '2026-12-02T07:05:00Z', reference_number: 'R1' },
-    { tz: 'Asia/Jakarta', business: 'Toko', linkBase: 'https://btm.contoh.id' },
+    { tz: 'Asia/Jakarta', business: 'Toko' },
   );
   assert.match(msg, /Rp1\.250\.000/);
   assert.match(msg, /14[.:]05 WIB/);
-  assert.match(msg, /https:\/\/btm\.contoh\.id\/transactions\/detail\?id=abc/);
+  assert.match(msg, /Kode: TRX-000009$/);
+  assert.doesNotMatch(msg, /https?:\/\//);
 });
 
 test('pengaturan nomor: dipisah koma, dinormalkan, nomor salah ditolak', async () => {

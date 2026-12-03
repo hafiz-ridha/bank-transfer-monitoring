@@ -22,31 +22,18 @@ export function formatWaTime(value, tz) {
   return `${text} ${TZ_ABBR[tz] ?? tz}`;
 }
 
-/** Isi pesan WhatsApp untuk transaksi masuk. */
-export function transactionMessage(trx, { tz = 'Asia/Jakarta', business = '', linkBase = '' } = {}) {
+/** Isi pesan WhatsApp untuk transaksi masuk (tanpa tautan). */
+export function transactionMessage(trx, { tz = 'Asia/Jakarta', business = '' } = {}) {
   const lines = [`💰 *Transfer masuk*${business ? ` — ${business}` : ''}`, `*${rupiah(trx.amount)}*`];
   lines.push(`Dari: ${trx.sender_name || '-'}`);
   lines.push(`Ke: ${[trx.bank_code, trx.account_alias].filter(Boolean).join(' · ') || '-'}`);
   lines.push(`Waktu: ${formatWaTime(trx.transaction_time ?? trx.received_time, tz)}`);
   if (trx.reference_number) lines.push(`Ref: ${trx.reference_number}`);
   lines.push(`Kode: ${trx.transaction_code}`);
-  if (linkBase) lines.push('', `${linkBase}/transactions/detail?id=${trx.id}`);
   return lines.join('\n');
 }
 
-// Tautan ke dashboard hanya bila alamatnya publik (bukan localhost).
-function dashboardLink(config) {
-  const base = String(config?.dashboardUrl ?? '').replace(/\/+$/, '');
-  if (!/^https?:\/\//i.test(base)) return '';
-  try {
-    const host = new URL(base).hostname;
-    return ['localhost', '127.0.0.1', '::1'].includes(host) ? '' : base;
-  } catch {
-    return '';
-  }
-}
-
-export function createWhatsAppService({ db, settings, gowa, log, config }) {
+export function createWhatsAppService({ db, settings, gowa, log }) {
   let running = false;
 
   const kick = () => setImmediate(() => processDue().catch((err) => log?.error({ err }, 'whatsapp worker error')));
@@ -72,7 +59,7 @@ export function createWhatsAppService({ db, settings, gowa, log, config }) {
     const s = await settings.all();
     const recipients = s['whatsapp.transaction_recipients'] ?? [];
     if (!s['whatsapp.transactions_enabled'] || !recipients.length) return null;
-    return { recipients, tz: s['general.timezone'], business: s['general.business_name'], linkBase: dashboardLink(config) };
+    return { recipients, tz: s['general.timezone'], business: s['general.business_name'] };
   }
 
   /** Di dalam transaksi DB yang sama dengan INSERT incoming_transactions (atomik). */

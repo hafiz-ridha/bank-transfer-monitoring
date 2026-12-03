@@ -45,7 +45,7 @@ export async function buildApp({ config, db, verifier, fetchImpl, logger }) {
   const runMatch = (id) => matching.matchTransaction(id).catch((err) => log.error({ err, transaction_id: id }, 'matching gagal'));
   const devices = createDeviceService({ db, settings, log });
   const gowa = createGowaClient({ db, config, log, fetchImpl });
-  const whatsapp = createWhatsAppService({ db, settings, gowa, log, config });
+  const whatsapp = createWhatsAppService({ db, settings, gowa, log });
   const notifications = createNotificationService({ db, log, onNewTransaction: runMatch, whatsapp });
   const orders = createOrderService({
     db, settings, log,
