@@ -138,7 +138,9 @@ Satu event (`/notifications`) atau `{ "events": [ ...maks 100 ] }` (`/batch`). E
 Aturan: transaksi hanya dibuat jika `parse_status=PARSED`, `classification=INCOMING_TRANSFER`, `parsed.amount` integer > 0, dan package terdaftar & aktif. Format tidak dikenali yang tampak seperti transaksi → kirim `parse_status=ERROR`, `classification=UNKNOWN`, `parse_error` terisi (server mencatat, TIDAK membuat transaksi). Promo/OTP → `NON_TRANSACTION` + `IGNORED`.
 
 Response `/notifications`: 201 (accepted) / 200 (duplicate) / 503 (rejected, retry).
-Response `/batch` 200: `{ "results": [ { "event_id", "status": "accepted|duplicate|rejected", "transaction_id"?, "transaction_code"?, "parse_status"?, "error"?, "retryable"? } ] }`
+Response `/batch` 200: `{ "results": [ { "event_id", "status": "accepted|duplicate|rejected", "transaction_id"?, "transaction_code"?, "parse_status"?, "error"?, "retryable"?, "confirmed_manual"? } ] }`
+
+`confirmed_manual: true` = notifikasi ini untuk transfer yang sudah **diinput manual** di dashboard; notifikasinya ditempelkan ke transaksi manual itu (tidak dibuat transaksi baru). Lihat [Input manual & notifikasi terlambat](#input-manual--notifikasi-terlambat).
 → Hapus dari antrean lokal **hanya** event dengan status `accepted` atau `duplicate`. `rejected` + `retryable:true` dicoba ulang.
 
 ### GET /devices/me
@@ -167,9 +169,9 @@ Boolean kondisi bisa `null` (belum dilaporkan).
 `{ id, device_id, device_name, alert_type, severity, message, status, data, opened_at, acknowledged_at, acknowledged_by, resolved_at, last_notified_at, notify_count }`
 
 ### Objek Transaksi (daftar)
-`{ id, transaction_code ("TRX-000001"), bank_code, account_alias, bank_source_id, sender_name, amount, transaction_time, received_time, reference_number, recipient_account, notification_type, parser_version, match_status, match_reason, match_score, matched_at, note, created_at, pos_order_id, pos_customer_name, candidate_count }`
+`{ id, transaction_code ("TRX-000001"), bank_code, account_alias, bank_source_id, sender_name, amount, transaction_time, received_time, reference_number, recipient_account, notification_type, parser_version, match_status, match_reason, match_score, matched_at, note, created_at, pos_order_id, pos_customer_name, candidate_count, entry_source ("NOTIFICATION"|"MANUAL"), manual_reason, created_by_email, confirmed_at, possible_duplicate_of, possible_duplicate_code, pos_held }`
 
-`match_reason` antara lain: `single_candidate`, `manual_verification`, `pos_verification`, `multiple_candidates`, `no_candidate`, `score_below_threshold`, `candidates_rejected`, `ignored_by_user`, `reopened`, `pos_released` (pembayaran dihapus di POS lewat `POST /pos/orders/{order_id}/unmatch`).
+`match_reason` antara lain: `single_candidate`, `manual_verification`, `pos_verification`, `multiple_candidates`, `no_candidate`, `score_below_threshold`, `candidates_rejected`, `ignored_by_user`, `reopened`, `pos_released` (pembayaran dihapus di POS lewat `POST /pos/orders/{order_id}/unmatch`). Transaksi yang ditahan sebagai kemungkinan duplikat input manual berstatus `UNMATCHED` dengan alasan teks `Ditahan: mungkin transfer yang sama dengan input manual TRX-…`.
 
 ### Endpoint
 
@@ -190,9 +192,13 @@ Boolean kondisi bisa `null` (belum dilaporkan).
 | `GET /devices/:id/app-versions` | semua | `{ data: [{ app_version, first_seen_at, last_seen_at, heartbeats }] }` |
 | `GET /alerts?status=active|all|OPEN|ACKNOWLEDGED|RESOLVED&device_id=` | semua | `{ data: [Alert] }` (default `active` = belum resolved, `all` = semua) |
 | `POST /alerts/:id/acknowledge` | semua | Alert |
-| `GET /transactions` | semua | filter: `date_from`, `date_to` (YYYY-MM-DD, zona waktu operasional), `bank_code`, `bank_source_id`, `amount`, `amount_min`, `amount_max`, `status` (koma: `MATCHED,MANUAL_VERIFIED`), `q` (nama/referensi/TRX/order/alias), `sort` = `received_time|transaction_time|amount|sender_name|bank_code|match_status`, `pos_visibility` = `visible|hidden` (tampil / disembunyikan di API POS); respons berhalaman + `totals: { count, amount }`. Tiap baris juga berisi `pos_hidden` (disembunyikan manual), `pos_hidden_at`, `pos_hidden_rules` (aturan nama pengirim yang cocok), `pos_visible` |
+| `GET /transactions` | semua | filter: `date_from`, `date_to` (YYYY-MM-DD, zona waktu operasional), `bank_code`, `bank_source_id`, `amount`, `amount_min`, `amount_max`, `status` (koma: `MATCHED,MANUAL_VERIFIED`), `q` (nama/referensi/TRX/order/alias), `sort` = `received_time|transaction_time|amount|sender_name|bank_code|match_status`, `pos_visibility` = `visible|hidden` (tampil / disembunyikan di API POS), `entry_source` = `NOTIFICATION|MANUAL`, `held=true` (hanya yang ditahan sebagai kemungkinan duplikat); respons berhalaman + `totals: { count, amount }`. Tiap baris juga berisi `pos_hidden` (disembunyikan manual), `pos_hidden_at`, `pos_hidden_rules` (aturan nama pengirim yang cocok), `pos_visible` |
 | `GET /transactions/export.csv` | semua | filter sama, file CSV |
-| `GET /transactions/:id` | semua | `{ transaction, candidates: [Candidate], notification: {...}|null, audit: [{ id, actor_type, actor_label, action, note, after, created_at }] }` |
+| `GET /transactions/:id` | semua | `{ transaction, candidates: [Candidate], notification: {...}|null, audit: [{ id, actor_type, actor_label, action, note, after, created_at }], held_duplicates: [{ id, transaction_code, sender_name, amount, reference_number, transaction_time, received_time }] }` (`held_duplicates`: untuk input manual, transaksi dari HP yang ditahan karena mungkin sama) |
+| `POST /transactions/manual` `{bank_source_id, amount, transaction_time, sender_name, reference_number?, reason, confirm_duplicate?}` | admin | input manual transfer masuk yang notifikasinya tidak terbaca HP → 201 `{ id, transaction_code }`. 409 `details.code`: `POSSIBLE_DUPLICATE` (+ `details.similar`: transaksi rekening & nominal sama ±6 jam; kirim ulang dengan `confirm_duplicate: true` bila memang transfer berbeda) atau `REFERENCE_EXISTS` (+ `details.transaction_code`). Audit `transaction.manual_create` |
+| `POST /transactions/:id/manual-delete` `{reason}` | admin | hapus input manual yang **salah**: hanya `entry_source=MANUAL`, belum dikonfirmasi notifikasi HP, belum tertaut order. Transaksi HP yang ditahan karenanya dilepas. → `{ deleted, transaction_code, released }`; audit `transaction.manual_delete` (berisi salinan data) |
+| `POST /transactions/:id/duplicate/merge` `{note?}` | admin | transaksi HP yang ditahan = transfer yang sama dengan input manual: notifikasinya ditempel ke transaksi manual (`confirmed_at` terisi), transaksi HP dihapus → `{ merged_into, transaction_code, removed_transaction_code }`; audit `transaction.duplicate_merge` |
+| `POST /transactions/:id/duplicate/release` `{note?}` | admin | transaksi HP yang ditahan ternyata transfer lain: tahanan dilepas lalu dicocokkan seperti biasa; audit `transaction.duplicate_release` |
 | `GET /transactions/:id/order-options` | semua | order UNPAID nominal sama (PENDING/EXPIRED), untuk tautkan manual |
 | `POST /transactions/:id/assign` `{order_id, note?}` | semua | tautkan manual → `MANUAL_VERIFIED` |
 | `POST /transactions/:id/ignore` `{note?}` | semua | → `IGNORED` |
@@ -270,6 +276,24 @@ Candidate: `{ id, status, score, score_breakdown: { amount, time, name, account 
 
 Kunci pengaturan (grup): `general.*` (timezone, business_name) · `device.*` (heartbeat_interval_seconds, active_threshold_seconds, inactive_threshold_seconds, queue_warning_threshold, sync_stale_minutes, min_app_version, warn_battery_optimization, send_raw_text) · `matching.*` (auto_match_enabled, window_before_minutes, default_window_minutes, grace_after_minutes, min_auto_score, name_match_threshold) · `retention.*` · `webhook.*` (enabled, url, secret, max_attempts, timeout_ms) · `alerts.*` (telegram_enabled, telegram_chat_id, repeat_minutes) · `whatsapp.*` (transactions_enabled, transaction_recipients, alerts_enabled, alert_recipients) · `pos_api.hidden_senders` · `security.max_request_skew_seconds`.
 
+### Input manual & notifikasi terlambat
+
+Untuk transfer yang **sudah pasti masuk** (terlihat di mutasi rekening) tetapi notifikasinya tidak terbaca HP: HP mati, notifikasi terhapus, aplikasi bank tidak memunculkan notifikasi, dan sebagainya.
+
+- Admin mengisi di **Transaksi masuk → ＋ Input manual**: rekening, nominal, waktu transfer (zona waktu operasional), nama pengirim, no. referensi (opsional), dan alasan.
+- Transaksi manual diproses seperti transaksi dari HP: pencocokan order otomatis, tampil di API POS, notifikasi WhatsApp (diberi keterangan "Input manual"), dan menambah saldo rekening.
+- Sebelum menyimpan, server memeriksa transaksi dengan rekening & nominal sama ±6 jam. Bila ada, admin harus memastikan dulu bahwa transfernya berbeda.
+
+Bila notifikasi HP untuk transfer itu **masuk belakangan** (mis. HP menyala lagi dan aplikasi memproses ulang notifikasi di tray), server membandingkannya dengan input manual yang belum dikonfirmasi. Syarat dasarnya rekening & nominal sama, dalam rentang ±24 jam.
+
+| Kondisi | Hasil |
+|---|---|
+| No. referensi sama, atau nama pengirim mirip (≥ `matching.name_match_threshold`) | **Ditempelkan** ke transaksi manual: `confirmed_at` terisi, tidak ada transaksi baru, tidak ada WhatsApp kedua. Audit `transaction.manual_confirm`. |
+| Nama / no. referensi tak bisa dibandingkan (salah satu kosong) dan selisih waktu ≤ 3 jam | Transaksi baru dibuat tetapi **ditahan**: `possible_duplicate_of` terisi, status `UNMATCHED`, tidak dicocokkan otomatis, tidak tampil di API POS, tidak bisa ditautkan. Admin memilih **gabungkan** atau **transfer lain** di detail transaksi. Pesan WhatsApp diberi peringatan. |
+| No. referensi berbeda, nama jelas berbeda, atau di luar rentang waktu | Transfer lain: diproses seperti biasa. |
+
+Input manual yang salah bisa dihapus admin selama belum dikonfirmasi notifikasi HP dan belum tertaut order. Saldo ikut terkoreksi, dan salinan datanya tetap tersimpan di audit log.
+
 ### Notifikasi WhatsApp (GOWA)
 
 - Pesan dikirim lewat server [go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice) milik sendiri (Basic Auth). URL/username/password diatur di **Pengaturan → Koneksi WhatsApp**; `GOWA_BASE_URL`, `GOWA_USERNAME`, `GOWA_PASSWORD` di `.env` hanya dipakai bila dashboard kosong.
@@ -334,7 +358,8 @@ Query (semua opsional):
 - Polling: simpan `recorded_at` terbesar yang sudah diproses, lalu panggil `?since=<nilai itu>&order=asc`.
 - **Tidak ditampilkan** (dan tidak bisa ditautkan lewat API POS):
   - transaksi yang disembunyikan dari dashboard: menu **Transaksi masuk** → tombol **🙈 Sembunyikan** (atau **Sembunyikan dari API POS** di halaman detail);
-  - transaksi dari pengirim di **Pengaturan → API POS** (`pos_api.hidden_senders`).
+  - transaksi dari pengirim di **Pengaturan → API POS** (`pos_api.hidden_senders`);
+  - transaksi dari HP yang **ditahan** karena mungkin transfer yang sama dengan input manual (sampai admin memutuskan).
 
   Transaksi itu tetap tampil di dashboard (filter **API POS: Disembunyikan**) dan tetap ikut pencocokan otomatis.
 
@@ -377,7 +402,7 @@ Sistem POS menautkan transaksi masuk ke order, misalnya untuk transfer ambigu at
 - Hasil: transaksi `MANUAL_VERIFIED` (alasan `pos_verification`), order `PAID` dengan `matched_by: "MANUAL"`, audit log `match.pos_verify` (aktor: nama API key). Webhook `payment.matched` tetap dikirim bila aktif.
 - 200: berhasil, atau pasangan yang sama sudah tertaut sebelumnya (aman di-retry).
 - 400: nominal berbeda atau body tidak valid.
-- 404: order tidak ada, atau transaksi tidak ada / disembunyikan dari API POS.
+- 404: order tidak ada, atau transaksi tidak ada / disembunyikan dari API POS / sedang ditahan sebagai kemungkinan duplikat input manual.
 - 409: `error.details.code` = `TRANSACTION_ALREADY_USED` (transaksi sudah untuk order lain), `ORDER_ALREADY_PAID`, atau order dibatalkan.
 
 ### POST /pos/orders/{order_id}/unmatch → Payment

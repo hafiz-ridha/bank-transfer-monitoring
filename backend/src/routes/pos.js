@@ -119,9 +119,10 @@ export default async function posRoutes(app) {
     },
   }, async (req) => {
     const orderId = req.params.order_id;
-    const trx = await db.one('SELECT id, sender_name, pos_hidden FROM incoming_transactions WHERE transaction_code = $1', [req.body.transaction_id]);
-    // Transaksi yang disembunyikan dari API POS (manual atau aturan pengirim) diperlakukan seperti tidak ada.
-    if (!trx || trx.pos_hidden || isHiddenSender(trx.sender_name, await hiddenSenders())) throw notFound('Transaksi tidak ditemukan');
+    const trx = await db.one('SELECT id, sender_name, pos_hidden, possible_duplicate_of FROM incoming_transactions WHERE transaction_code = $1', [req.body.transaction_id]);
+    // Transaksi yang disembunyikan dari API POS (manual, aturan pengirim, atau ditahan sebagai kemungkinan
+    // duplikat input manual) diperlakukan seperti tidak ada.
+    if (!trx || trx.pos_hidden || trx.possible_duplicate_of || isHiddenSender(trx.sender_name, await hiddenSenders())) throw notFound('Transaksi tidak ditemukan');
     try {
       await matching.assign(trx.id, orderId, null, req.body.note ?? null, req, {
         actor: posActor(req.apiClient),

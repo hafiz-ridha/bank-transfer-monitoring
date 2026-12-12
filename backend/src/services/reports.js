@@ -10,6 +10,8 @@ export function transactionFilters(q, tz, { hiddenSenders = [] } = {}) {
   if (q.date_to) where.push(`t.received_time < ((${p(q.date_to)}::date) + 1)::timestamp AT TIME ZONE ${p(tz)}`);
   if (q.bank_code) where.push(`t.bank_code = ${p(q.bank_code)}`);
   if (q.bank_source_id) where.push(`t.bank_source_id = ${p(q.bank_source_id)}`);
+  if (q.entry_source) where.push(`t.entry_source = ${p(String(q.entry_source).toUpperCase())}`);
+  if (q.held === true || q.held === 'true') where.push('t.possible_duplicate_of IS NOT NULL');
   if (q.amount_min) where.push(`t.amount >= ${p(q.amount_min)}`);
   if (q.amount_max) where.push(`t.amount <= ${p(q.amount_max)}`);
   if (q.amount) where.push(`t.amount = ${p(q.amount)}`);
@@ -40,10 +42,14 @@ export const TRANSACTION_SELECT = `
   SELECT t.id, t.transaction_code, t.bank_code, t.account_alias, t.bank_source_id, t.sender_name, t.amount,
          t.transaction_time, t.received_time, t.reference_number, t.recipient_account, t.notification_type, t.parser_version,
          t.match_status, t.match_reason, t.match_score, t.matched_at, t.note, t.created_at, t.pos_hidden, t.pos_hidden_at,
+         t.entry_source, t.manual_reason, t.confirmed_at, t.possible_duplicate_of, cu.email AS created_by_email,
+         dup.transaction_code AS possible_duplicate_code,
          o.order_id AS pos_order_id, o.customer_name AS pos_customer_name,
          (SELECT count(*) FROM payment_matches pm WHERE pm.transaction_id = t.id AND pm.status = 'CANDIDATE') AS candidate_count
   FROM incoming_transactions t
-  LEFT JOIN pos_orders o ON o.id = t.matched_order_id`;
+  LEFT JOIN pos_orders o ON o.id = t.matched_order_id
+  LEFT JOIN users cu ON cu.id = t.created_by
+  LEFT JOIN incoming_transactions dup ON dup.id = t.possible_duplicate_of`;
 
 export function createReportService({ db, settings }) {
   async function summary() {

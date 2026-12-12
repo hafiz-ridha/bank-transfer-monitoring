@@ -225,6 +225,41 @@ export interface Transaction {
   pos_hidden_rules: string[];
   /** Tampil di GET /api/v1/pos/transactions. */
   pos_visible: boolean;
+  /** NOTIFICATION = dari notifikasi HP; MANUAL = diinput admin (notifikasi tidak terbaca). */
+  entry_source: EntrySource;
+  manual_reason: string | null;
+  created_by_email: string | null;
+  /** Input manual yang notifikasi HP-nya akhirnya masuk dan ditempelkan. */
+  confirmed_at: ISODate | null;
+  /** Ditahan: mungkin transfer yang sama dengan transaksi input manual ini (id / kode). */
+  possible_duplicate_of: string | null;
+  possible_duplicate_code: string | null;
+  /** Disembunyikan dari API POS karena sedang ditahan (kemungkinan duplikat input manual). */
+  pos_held: boolean;
+}
+
+export type EntrySource = 'NOTIFICATION' | 'MANUAL';
+
+/** Transaksi rekening & nominal sama di sekitar waktu input manual (409 POSSIBLE_DUPLICATE). */
+export interface SimilarTransaction {
+  id: string;
+  transaction_code: string;
+  sender_name: string | null;
+  amount: number;
+  reference_number: string | null;
+  entry_source: EntrySource;
+  match_status: MatchStatus;
+  at: ISODate;
+}
+
+export interface HeldDuplicate {
+  id: string;
+  transaction_code: string;
+  sender_name: string | null;
+  amount: number;
+  reference_number: string | null;
+  transaction_time: ISODate | null;
+  received_time: ISODate;
 }
 
 export interface PosVisibilityResult {
@@ -234,6 +269,7 @@ export interface PosVisibilityResult {
   pos_hidden: boolean;
   pos_hidden_rules: string[];
   pos_visible: boolean;
+  pos_held?: boolean;
 }
 
 export interface TransactionList extends Paged<Transaction> {
@@ -304,6 +340,8 @@ export interface TransactionDetail {
   candidates: Candidate[];
   notification: NotificationDetail | null;
   audit: AuditEntry[];
+  /** Untuk input manual: transaksi dari HP yang ditahan karena mungkin transfer yang sama. */
+  held_duplicates?: HeldDuplicate[];
 }
 
 export interface OrderOption {

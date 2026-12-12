@@ -23,6 +23,11 @@ PRD §19 menyisakan enam keputusan. Implementasi memakai default berikut — sem
 - Matching di dalam transaksi DB + `pg_advisory_xact_lock` per nominal + `SELECT … FOR UPDATE`.
 - Outbox webhook ditulis di transaksi yang sama dengan matching; satu `payment.matched` per order (unique index), `event_id` dipakai sebagai idempotency key.
 
+**Transfer yang notifikasinya tidak terbaca HP.** Admin menginputnya manual (wajib alasan, tercatat di audit). Transaksi manual diproses seperti transaksi dari HP, termasuk pencocokan, API POS, WhatsApp, dan saldo. Prinsipnya: uang yang sama tidak boleh tercatat dua kali.
+- Notifikasi yang masuk belakangan dan **pasti** sama (no. referensi sama / nama mirip, rekening & nominal sama, ±24 jam) ditempelkan ke transaksi manual.
+- Notifikasi yang **mungkin** sama (nama atau referensi kosong, ≤ 3 jam) dibuat tetapi ditahan dari pencocokan & API POS sampai admin memutuskan.
+- Pilihan ini sengaja lebih aman daripada otomatis menggabungkan: salah gabung akan menghilangkan transfer nyata, sedangkan salah tahan hanya menunda.
+
 **Penerimaan tidak terhambat matching (PRD §12).** Endpoint notifikasi hanya menyimpan data lalu membalas; matching berjalan setelah commit. Job pemulihan mengambil transaksi `PENDING` bila proses sempat mati.
 
 **Status perangkat.** Dihitung dari heartbeat terakhir (bukan sekadar registrasi): ACTIVE ≤ 2 menit & listener terhubung; WARNING 2–5 menit atau kendala konfigurasi (listener terputus, baterai belum dikecualikan, antrean menumpuk, sinkronisasi gagal, versi usang); INACTIVE > 5 menit; PERMISSION_ERROR jika Notification Access mati; UNKNOWN jika belum ada data. `DISCONNECTED` hanya dari laporan eksplisit perangkat (`status_source=device_reported`); heartbeat yang hilang ditandai `INACTIVE` dengan `status_source=inferred` dan `connection_state=disconnected_suspected`. Ambang dapat diubah di Pengaturan.

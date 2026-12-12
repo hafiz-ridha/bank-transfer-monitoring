@@ -7,6 +7,7 @@ import { registerAuth, createIdentityVerifier } from './auth/index.js';
 import { createSettingsService } from './services/settings.js';
 import { createDeviceService } from './services/devices.js';
 import { createNotificationService } from './services/notifications.js';
+import { createManualTransactionService } from './services/manualTransactions.js';
 import { createMatchingService } from './services/matching.js';
 import { createWebhookService } from './services/webhooks.js';
 import { createOrderService } from './services/orders.js';
@@ -46,7 +47,8 @@ export async function buildApp({ config, db, verifier, fetchImpl, logger }) {
   const devices = createDeviceService({ db, settings, log });
   const gowa = createGowaClient({ db, config, log, fetchImpl });
   const whatsapp = createWhatsAppService({ db, settings, gowa, log });
-  const notifications = createNotificationService({ db, log, onNewTransaction: runMatch, whatsapp });
+  const notifications = createNotificationService({ db, log, onNewTransaction: runMatch, whatsapp, settings });
+  const manualTransactions = createManualTransactionService({ db, whatsapp, log, onNewTransaction: runMatch });
   const orders = createOrderService({
     db, settings, log,
     onNewOrder: (o) => matching.matchForOrder(o).catch((err) => log.error({ err, order_id: o.order_id }, 'matching order gagal')),
@@ -56,7 +58,7 @@ export async function buildApp({ config, db, verifier, fetchImpl, logger }) {
   const balances = createBalanceService({ db, settings });
   const identity = verifier ?? createIdentityVerifier(config);
 
-  const services = { db, settings, webhooks, matching, devices, notifications, orders, alerts, reports, balances, gowa, whatsapp, identity, config };
+  const services = { db, settings, webhooks, matching, devices, notifications, manualTransactions, orders, alerts, reports, balances, gowa, whatsapp, identity, config };
   app.decorate('services', services);
   app.decorateRequest('user', null);
   app.decorateRequest('device', null);

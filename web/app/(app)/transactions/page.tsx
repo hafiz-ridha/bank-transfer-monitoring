@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { EntrySourceBadge, ManualTransactionModal } from '@/components/manual-transaction';
 import { PosVisibilityBadge, PosVisibilityModal, posVisibilityMessage } from '@/components/pos-visibility';
 import { MatchStatusBadge } from '@/components/status';
 import { useToast } from '@/components/toast';
@@ -21,6 +22,14 @@ const POS_VISIBILITY: { value: PosVisibilityFilter; label: string }[] = [
   { value: 'hidden', label: 'Disembunyikan' },
 ];
 
+type SourceFilter = '' | 'notification' | 'manual' | 'held';
+const SOURCES: { value: SourceFilter; label: string }[] = [
+  { value: '', label: 'Semua' },
+  { value: 'notification', label: 'Notifikasi HP' },
+  { value: 'manual', label: 'Input manual' },
+  { value: 'held', label: 'Kemungkinan duplikat' },
+];
+
 interface Filters {
   date_from: string;
   date_to: string;
@@ -31,9 +40,10 @@ interface Filters {
   status: MatchStatus[];
   q: string;
   pos_visibility: PosVisibilityFilter;
+  source: SourceFilter;
 }
 
-const EMPTY: Filters = { date_from: '', date_to: '', bank_code: '', bank_source_id: '', amount_min: '', amount_max: '', status: [], q: '', pos_visibility: '' };
+const EMPTY: Filters = { date_from: '', date_to: '', bank_code: '', bank_source_id: '', amount_min: '', amount_max: '', status: [], q: '', pos_visibility: '', source: '' };
 
 function fromUrl(p: URLSearchParams): Filters {
   return {
@@ -46,6 +56,7 @@ function fromUrl(p: URLSearchParams): Filters {
     status: (p.get('status') ?? '').split(',').map((s) => s.trim().toUpperCase()).filter((s): s is MatchStatus => s in MATCH_STATUS),
     q: p.get('q') ?? '',
     pos_visibility: (['visible', 'hidden'] as const).find((v) => v === p.get('pos_visibility')) ?? '',
+    source: p.get('held') === 'true' ? 'held' : (['notification', 'manual'] as const).find((v) => v === p.get('entry_source')) ?? '',
   };
 }
 
@@ -60,6 +71,8 @@ function toQuery(f: Filters): Query {
     status: f.status.length ? f.status : undefined,
     q: f.q.trim() || undefined,
     pos_visibility: f.pos_visibility || undefined,
+    entry_source: f.source === 'notification' || f.source === 'manual' ? f.source : undefined,
+    held: f.source === 'held' ? 'true' : undefined,
   };
 }
 
@@ -76,6 +89,7 @@ export default function TransactionsPage() {
   const [sort, setSort] = useState(initial.get('sort') ?? 'received_time');
   const [order, setOrder] = useState<'asc' | 'desc'>(initial.get('order') === 'asc' ? 'asc' : 'desc');
   const [exporting, setExporting] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
 
   const banks = useApi<ListResponse<BankSource>>('/bank-sources');
   const bankCodes = useMemo(() => Array.from(new Set((banks.data?.data ?? []).map((b) => b.bank_code))).sort(), [banks.data]);
@@ -103,6 +117,12 @@ export default function TransactionsPage() {
   };
   const preset = (from: string, to: string) => {
     const next = { ...draft, date_from: from, date_to: to };
+    setDraft(next);
+    setApplied(next);
+    setPage(1);
+  };
+  const setSource = (v: SourceFilter) => {
+    const next = { ...draft, source: v };
     setDraft(next);
     setApplied(next);
     setPage(1);
@@ -145,13 +165,20 @@ export default function TransactionsPage() {
     <>
       <PageHeader
         title="Transaksi masuk"
-        subtitle="Transfer masuk yang terbaca dari notifikasi bank di HP Android. Tanggal mengikuti zona waktu operasional."
+        subtitle="Transfer masuk yang terbaca dari notifikasi bank di HP Android (atau diinput manual admin). Tanggal mengikuti zona waktu operasional."
         updatedAt={state.updatedAt}
         onRefresh={() => void state.reload()}
         actions={
-          <button type="button" className="btn" onClick={() => void exportCsv()} disabled={exporting}>
-            {exporting ? <Spinner sm /> : '⬇'} Export CSV
-          </button>
+          <>
+            {isAdmin && (
+              <button type="button" className="btn primary" onClick={() => setManualOpen(true)} title="Transfer sudah masuk tetapi notifikasinya tidak terbaca HP">
+                ＋ Input manual
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => void exportCsv()} disabled={exporting}>
+              {exporting ? <Spinner sm /> : '⬇'} Export CSV
+            </button>
+          </>
         }
       />
 
@@ -208,6 +235,16 @@ export default function TransactionsPage() {
             </div>
           </div>
           <div className="row" style={{ gap: 6 }}>
+            <span className="label" style={{ marginRight: 4 }}>Sumber:</span>
+            <div className="chips">
+              {SOURCES.map((o) => (
+                <button key={o.value || 'all'} type="button" className={cx('chip', draft.source === o.value && 'on')} onClick={() => setSource(o.value)}>
+                  {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="row" style={{ gap: 6 }}>
             <span className="label" style={{ marginRight: 4 }}>API POS:</span>
             <div className="chips">
               {POS_VISIBILITY.map((o) => (
@@ -253,10 +290,11 @@ export default function TransactionsPage() {
                   </thead>
                   <tbody>
                     {d.data.map((t) => (
-                      <tr key={t.id} className={cx('clickable', t.match_status === 'AMBIGUOUS' && 'row-warn')} onClick={() => router.push(routes.transaction(t.id))}>
+                      <tr key={t.id} className={cx('clickable', (t.match_status === 'AMBIGUOUS' || t.possible_duplicate_of) && 'row-warn')} onClick={() => router.push(routes.transaction(t.id))}>
                         <td className="nowrap">
                           <Link href={routes.transaction(t.id)} className="strong" onClick={(e) => e.stopPropagation()}>{t.transaction_code}</Link>
                           <div className="sub num" title={dateTime(t.transaction_time)}>{t.transaction_time ? timeSmart(t.transaction_time) : 'waktu tidak terbaca'}</div>
+                          {(t.entry_source === 'MANUAL' || t.possible_duplicate_of) && <div className="mt-1"><EntrySourceBadge t={t} sm /></div>}
                         </td>
                         <td className="nowrap num" title={dateTime(t.received_time)}>{timeSmart(t.received_time)}</td>
                         <td>
@@ -269,7 +307,8 @@ export default function TransactionsPage() {
                         <td>
                           <MatchStatusBadge status={t.match_status} />
                           {t.match_status === 'AMBIGUOUS' && <div className="sub">{t.candidate_count} kandidat</div>}
-                          {['UNMATCHED', 'REJECTED'].includes(t.match_status) && <div className="sub">{matchReasonLabel(t.match_reason)}</div>}
+                          {['UNMATCHED', 'REJECTED'].includes(t.match_status) && !t.possible_duplicate_of && <div className="sub">{matchReasonLabel(t.match_reason)}</div>}
+                          {t.possible_duplicate_of && <div className="sub">mungkin sama dengan {t.possible_duplicate_code}</div>}
                         </td>
                         <td>
                           {t.pos_order_id ? <span className="mono small">{t.pos_order_id}</span> : <span className="faint">-</span>}
@@ -294,6 +333,15 @@ export default function TransactionsPage() {
         </DataState>
       </Card>
 
+      {manualOpen && (
+        <ManualTransactionModal
+          onClose={() => setManualOpen(false)}
+          onCreated={async (r) => {
+            toast.success(`${r.transaction_code} tersimpan sebagai input manual · pencocokan order berjalan`);
+            router.push(routes.transaction(r.id));
+          }}
+        />
+      )}
       {visTarget && (
         <PosVisibilityModal
           t={visTarget}

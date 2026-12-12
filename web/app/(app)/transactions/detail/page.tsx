@@ -1,8 +1,9 @@
 'use client';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { AuditTimeline } from '@/components/audit';
+import { EntrySourceBadge } from '@/components/manual-transaction';
 import { PosVisibilityBadge, PosVisibilityModal, posVisibilityMessage } from '@/components/pos-visibility';
 import { CandidateStatusBadge, MatchStatusBadge, OrderStatusBadge, PaymentStatusBadge, ScoreBar } from '@/components/status';
 import { useToast } from '@/components/toast';
@@ -33,7 +34,10 @@ type Action =
   | { kind: 'reopen' }
   | { kind: 'rematch' }
   | { kind: 'note' }
-  | { kind: 'pos-visibility' };
+  | { kind: 'pos-visibility' }
+  | { kind: 'manual-delete' }
+  | { kind: 'dup-merge' }
+  | { kind: 'dup-release' };
 
 const FINAL: MatchStatus[] = ['MATCHED', 'MANUAL_VERIFIED'];
 const REMATCHABLE: MatchStatus[] = ['PENDING', 'UNMATCHED', 'REJECTED'];
@@ -49,6 +53,7 @@ export default function TransactionDetailPage() {
 
 function TransactionDetailView() {
   const id = useSearchParams().get('id') ?? '';
+  const router = useRouter();
   const toast = useToast();
   const { isAdmin } = useAuth();
   const state = useApi<TransactionDetail>(`/transactions/${id}`);
@@ -64,9 +69,12 @@ function TransactionDetailView() {
   }
   if (!state.data) return <Loading />;
 
-  const { transaction: t, candidates, notification: n, audit } = state.data;
+  const { transaction: t, candidates, notification: n, audit, held_duplicates: heldDuplicates = [] } = state.data;
   const isFinal = FINAL.includes(t.match_status);
-  const canDecide = !isFinal && t.match_status !== 'IGNORED';
+  const isHeld = !!t.possible_duplicate_of;
+  const canDecide = !isFinal && t.match_status !== 'IGNORED' && !isHeld;
+  const isManual = t.entry_source === 'MANUAL';
+  const canDeleteManual = isAdmin && isManual && !t.confirmed_at && !n && !isFinal && !t.pos_order_id;
   const openCandidates = candidates.filter((c) => c.status === 'CANDIDATE');
   const done = async (msg: string) => {
     toast.success(msg);
@@ -77,13 +85,57 @@ function TransactionDetailView() {
     <>
       <PageHeader
         breadcrumb={[{ href: '/transactions', label: 'Transaksi' }, ...(t.match_status === 'AMBIGUOUS' ? [{ href: '/verification', label: 'Verifikasi' }] : [])]}
-        title={<span className="row" style={{ gap: 10 }}>{t.transaction_code} <MatchStatusBadge status={t.match_status} /></span>}
+        title={<span className="row" style={{ gap: 10 }}>{t.transaction_code} <MatchStatusBadge status={t.match_status} /> <EntrySourceBadge t={t} /></span>}
         subtitle={<>{matchReasonLabel(t.match_reason)}{t.match_score != null && <> · skor tertinggi {t.match_score}</>}</>}
         updatedAt={state.updatedAt}
         onRefresh={() => void state.reload()}
       />
 
       <div className="stack gap-lg">
+        {isHeld && (
+          <Callout
+            kind="warn"
+            title="Ditahan — mungkin transfer yang sama dengan input manual"
+            action={isAdmin ? (
+              <div className="row" style={{ gap: 6 }}>
+                <button type="button" className="btn primary sm" onClick={() => setAction({ kind: 'dup-merge' })}>Sama · gabungkan</button>
+                <button type="button" className="btn sm" onClick={() => setAction({ kind: 'dup-release' })}>Transfer lain</button>
+              </div>
+            ) : undefined}
+          >
+            Notifikasi ini masuk dengan rekening & nominal sama, waktunya berdekatan dengan transaksi input manual{' '}
+            <Link href={routes.transaction(t.possible_duplicate_of!)} className="strong">{t.possible_duplicate_code}</Link>,
+            tetapi nama pengirim / no. referensi tidak bisa memastikan. Sampai diputuskan, transaksi ini <b>tidak dicocokkan</b> ke order
+            dan <b>tidak tampil</b> di API POS. Bandingkan dengan mutasi rekening:
+            {' '}<b>gabungkan</b> bila transfernya sama (notifikasi ditempel ke {t.possible_duplicate_code}, transaksi ini dihapus),
+            {' '}atau <b>transfer lain</b> bila berbeda (diproses seperti biasa).
+            {!isAdmin && <div className="mt-1 small">Hanya admin yang dapat memutuskan.</div>}
+          </Callout>
+        )}
+        {isManual && (
+          t.confirmed_at ? (
+            <Callout kind="success" title="Input manual · terkonfirmasi notifikasi HP">
+              Notifikasi HP untuk transfer ini masuk pada {dateTime(t.confirmed_at)} dan ditempelkan ke transaksi ini (tidak tercatat dua kali).
+              Diinput oleh {t.created_by_email ?? 'admin'} · alasan: {t.manual_reason ?? '-'}.
+            </Callout>
+          ) : (
+            <Callout kind="info" title="Input manual · menunggu notifikasi HP">
+              Diinput oleh {t.created_by_email ?? 'admin'} pada {dateTime(t.created_at)} · alasan: {t.manual_reason ?? '-'}.
+              Bila notifikasi bank untuk transfer ini masuk belakangan, otomatis ditempelkan ke sini; bila belum pasti sama, notifikasinya ditahan untuk diputuskan admin.
+            </Callout>
+          )
+        )}
+        {heldDuplicates.length > 0 && (
+          <Callout kind="warn" title={`${heldDuplicates.length} notifikasi HP ditahan karena mungkin transfer yang sama`}>
+            {heldDuplicates.map((d) => (
+              <div key={d.id}>
+                <Link href={routes.transaction(d.id)} className="strong">{d.transaction_code}</Link>
+                {' '}· {d.sender_name ?? 'tanpa nama'} · {rupiah(d.amount)} · {dateTime(d.transaction_time ?? d.received_time)}
+              </div>
+            ))}
+            <div className="mt-1 small">Buka transaksinya untuk menggabungkan atau melepas tahanan.</div>
+          </Callout>
+        )}
         {t.match_status === 'AMBIGUOUS' && (
           <Callout kind="warn" title="Transaksi ambigu — perlu verifikasi manual">
             Terdapat {openCandidates.length} order kandidat atau informasi belum cukup. Pilih order yang benar, tolak kandidat yang salah,
@@ -96,7 +148,7 @@ function TransactionDetailView() {
           </Callout>
         )}
         {t.match_status === 'IGNORED' && <Callout kind="info" title="Transaksi diabaikan">Transaksi ini tidak dipakai untuk pencocokan. Gunakan “Buka kembali” bila perlu dicocokkan lagi.</Callout>}
-        {!t.pos_visible && (
+        {!t.pos_visible && !(isHeld && !t.pos_hidden && !t.pos_hidden_rules.length) && (
           <Callout kind="info" title="Disembunyikan dari API POS">
             Transaksi ini tidak muncul di daftar transaksi API POS dan tidak bisa ditautkan dari POS
             {t.pos_hidden && t.pos_hidden_at && <> · disembunyikan manual pada {dateTime(t.pos_hidden_at)}</>}
@@ -108,11 +160,13 @@ function TransactionDetailView() {
           <Card title="Detail transfer" className="span-2">
             <dl className="kv">
               <dt>Nominal</dt><dd className="strong" style={{ fontSize: 18 }}>{rupiah(t.amount)}</dd>
+              <dt>Sumber</dt><dd>{isManual ? <>Input manual{t.created_by_email && <> oleh {t.created_by_email}</>}{t.confirmed_at && <> · terkonfirmasi HP {dateTime(t.confirmed_at)}</>}</> : 'Notifikasi HP'}</dd>
               <dt>Nama pengirim</dt><dd>{t.sender_name ?? '-'}</dd>
               <dt>Bank / rekening</dt><dd>{t.bank_code} · {t.account_alias ?? '-'}</dd>
               <dt>Rekening penerima</dt><dd>{t.recipient_account ?? '-'}</dd>
               <dt>No. referensi</dt><dd className="mono">{t.reference_number ?? '-'}</dd>
               <dt>Waktu transaksi</dt><dd>{t.transaction_time ? dateTime(t.transaction_time) : 'Tidak terbaca dari notifikasi'}</dd>
+              {isManual && <><dt>Alasan input manual</dt><dd>{t.manual_reason ?? '-'}</dd></>}
               <dt>Waktu diterima</dt><dd>{dateTime(t.received_time)} <span className="muted">({timeAgo(t.received_time)})</span></dd>
               <dt>Jenis notifikasi</dt><dd>{t.notification_type ?? '-'}</dd>
               <dt>Versi parser</dt><dd>{t.parser_version ?? '-'}</dd>
@@ -126,14 +180,18 @@ function TransactionDetailView() {
           <Card title="Tindakan" hint="Semua tindakan tercatat di audit log">
             <div className="stack" style={{ gap: 8 }}>
               <button type="button" className="btn primary" disabled={!canDecide} onClick={() => setAction({ kind: 'assign' })}>🔗 Tautkan ke order lain</button>
-              <button type="button" className="btn" disabled={!REMATCHABLE.includes(t.match_status)} onClick={() => setAction({ kind: 'rematch' })}>↻ Cocokkan ulang</button>
+              <button type="button" className="btn" disabled={!REMATCHABLE.includes(t.match_status) || isHeld} onClick={() => setAction({ kind: 'rematch' })}>↻ Cocokkan ulang</button>
               <button type="button" className="btn danger-outline" disabled={!canDecide} onClick={() => setAction({ kind: 'ignore' })}>🚫 Abaikan transaksi</button>
               <button type="button" className="btn" disabled={!['IGNORED', 'REJECTED'].includes(t.match_status)} onClick={() => setAction({ kind: 'reopen' })}>↩ Buka kembali</button>
               <button type="button" className="btn" onClick={() => setAction({ kind: 'note' })}>📝 {t.note ? 'Ubah catatan' : 'Tambah catatan'}</button>
               <button type="button" className="btn" onClick={() => setAction({ kind: 'pos-visibility' })}>
                 {t.pos_visible ? '🙈 Sembunyikan dari API POS' : '👁 Tampilkan di API POS'}
               </button>
+              {canDeleteManual && (
+                <button type="button" className="btn danger-outline" onClick={() => setAction({ kind: 'manual-delete' })}>🗑 Hapus input manual</button>
+              )}
               {isFinal && <div className="small muted">Transaksi sudah dipakai untuk pembayaran order sehingga tidak dapat diubah.</div>}
+              {isHeld && <div className="small muted">Ditahan sebagai kemungkinan duplikat: putuskan dulu (gabungkan / transfer lain).</div>}
             </div>
           </Card>
         </div>
@@ -191,7 +249,7 @@ function TransactionDetailView() {
 
         <Card title="Notifikasi asli" hint={n ? `Dari ${n.device_name ?? 'perangkat'} · ${n.package_name}` : undefined}>
           {!n ? (
-            <Empty>Data notifikasi tidak tersedia.</Empty>
+            <Empty>{isManual ? 'Diinput manual — notifikasi HP untuk transfer ini belum masuk.' : 'Data notifikasi tidak tersedia.'}</Empty>
           ) : (
             <div className="stack">
               {n.raw_purged_at ? (
@@ -306,6 +364,51 @@ function TransactionDetailView() {
           onConfirm={async (note) => {
             await api.post(`/transactions/${t.id}/notes`, { note });
             await done('Catatan disimpan');
+          }}
+        />
+      )}
+      {action?.kind === 'manual-delete' && (
+        <ConfirmModal
+          title="Hapus input manual"
+          tone="danger"
+          confirmLabel="Hapus transaksi"
+          noteRequired
+          noteLabel="Alasan penghapusan"
+          notePlaceholder="Mis. salah nominal / ternyata sudah tercatat dari HP"
+          description={<>Hapus <b>{t.transaction_code}</b> ({rupiah(t.amount)}, {t.sender_name ?? 'tanpa nama'})? Gunakan hanya untuk input yang <b>salah</b>. Saldo rekening ikut berkurang; data transaksi tersimpan di audit log.</>}
+          warning={heldDuplicates.length ? <>{heldDuplicates.length} notifikasi HP yang ditahan karena transaksi ini akan dilepas dan diproses seperti biasa.</> : undefined}
+          onClose={() => setAction(null)}
+          onConfirm={async (note) => {
+            if (!note || note.length < 5) throw new Error('Alasan minimal 5 karakter');
+            await api.post(`/transactions/${t.id}/manual-delete`, { reason: note });
+            toast.success(`${t.transaction_code} dihapus`);
+            router.push('/transactions');
+          }}
+        />
+      )}
+      {action?.kind === 'dup-merge' && (
+        <ConfirmModal
+          title="Gabungkan ke transaksi input manual"
+          tone="primary"
+          confirmLabel="Ya, transfer yang sama"
+          description={<>Notifikasi <b>{t.transaction_code}</b> ({t.sender_name ?? 'tanpa nama'}, {rupiah(t.amount)}) adalah transfer yang sama dengan input manual <b>{t.possible_duplicate_code}</b>? Notifikasinya ditempel ke {t.possible_duplicate_code} (jadi terkonfirmasi HP) dan {t.transaction_code} dihapus agar tidak tercatat dua kali.</>}
+          onClose={() => setAction(null)}
+          onConfirm={async (note) => {
+            const r = await api.post<{ merged_into: string; transaction_code: string }>(`/transactions/${t.id}/duplicate/merge`, { note });
+            toast.success(`Digabung ke ${r.transaction_code}`);
+            router.push(routes.transaction(r.merged_into));
+          }}
+        />
+      )}
+      {action?.kind === 'dup-release' && (
+        <ConfirmModal
+          title="Transfer lain — lepas tahanan"
+          confirmLabel="Ya, transfer berbeda"
+          description={<><b>{t.transaction_code}</b> bukan transfer yang sama dengan {t.possible_duplicate_code}? Tahanan dilepas: transaksi dicocokkan ke order, tampil di API POS, dan tetap tercatat terpisah.</>}
+          onClose={() => setAction(null)}
+          onConfirm={async (note) => {
+            await api.post(`/transactions/${t.id}/duplicate/release`, { note });
+            await done('Tahanan dilepas · pencocokan order berjalan');
           }}
         />
       )}

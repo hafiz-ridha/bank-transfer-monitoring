@@ -129,3 +129,29 @@ export function shortId(id: string | null | undefined): string {
   if (!id) return '-';
   return id.length > 12 ? `${id.slice(0, 8)}…` : id;
 }
+
+/** Selisih (ms) jam dinding di zona waktu `tz` terhadap UTC pada instan `ts`. */
+function tzOffsetMs(ts: number, tz: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(ts));
+  const g = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
+  return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - Math.floor(ts / 1000) * 1000;
+}
+
+/** Nilai <input type="datetime-local"> ("YYYY-MM-DDTHH:mm") yang dibaca sebagai jam di zona waktu operasional -> ISO UTC. */
+export function zonedInputToIso(value: string, tz = currentTz): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  if (!m) return null;
+  const wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+  let ts = wall - tzOffsetMs(wall, tz);
+  const again = wall - tzOffsetMs(ts, tz);
+  if (again !== ts) ts = again;
+  return new Date(ts).toISOString();
+}
+
+/** Sekarang sebagai nilai <input type="datetime-local"> di zona waktu operasional. */
+export function nowZonedInput(tz = currentTz): string {
+  const ts = Date.now();
+  return new Date(ts + tzOffsetMs(ts, tz)).toISOString().slice(0, 16);
+}

@@ -1,6 +1,8 @@
 // Penerimaan notifikasi dari Android (PRD §3.7, §3.8). Penerimaan cepat & idempoten;
 // matching dijalankan terpisah setelah commit agar penerimaan tidak terhambat (PRD §12 Performance).
 import { accountMatches, toDate, truncate } from '../lib/util.js';
+import { audit, deviceActor } from './audit.js';
+import { confirmManual, findManualTwin } from './manualTransactions.js';
 
 const MAX_AMOUNT = 1e13;
 
@@ -27,8 +29,10 @@ export function validateParsed(ev) {
   return { ok: true };
 }
 
-export function createNotificationService({ db, log, onNewTransaction, whatsapp }) {
+export function createNotificationService({ db, log, onNewTransaction, whatsapp, settings }) {
   async function ingestOne(device, ev) {
+    // Ambang kemiripan nama (untuk mengenali notifikasi terlambat dari transfer yang sudah diinput manual).
+    const threshold = settings ? await settings.get('matching.name_match_threshold').catch(() => 0.6) : 0.6;
     // Pengaturan notifikasi WhatsApp dibaca sebelum transaksi DB (lewat koneksi lain).
     const waCtx = whatsapp ? await whatsapp.prepareTransaction().catch((err) => {
       log?.warn({ err: err.message }, 'pengaturan whatsapp gagal dibaca');
@@ -99,23 +103,52 @@ export function createNotificationService({ db, log, onNewTransaction, whatsapp 
       }
 
       const p = ev.parsed;
+      const bankCode = p.bank_code || source.bank_code;
+      const ref = p.reference_number?.trim() || null;
+
+      // Transfer yang sudah DIINPUT MANUAL (notifikasinya dulu tak terbaca) dan notifikasinya kini masuk:
+      // pasti sama -> tempelkan ke transaksi manual (tidak dibuat baru); mungkin sama -> buat tapi tahan.
+      const twin = await findManualTwin(tx, {
+        sourceId: source.id, bankCode, amount: p.amount, senderName: p.sender_name, reference: ref,
+        at: toDate(p.transaction_time) ?? receivedTime, threshold,
+      });
+      if (twin.attach) {
+        const m = await confirmManual(tx, twin.attach.id, {
+          notificationId: inserted.id, deviceId: device.id, reference: ref, recipientAccount: p.recipient_account ?? null,
+          parserVersion: ev.parser_version ?? null,
+        });
+        await audit(tx, {
+          actor: deviceActor(device),
+          action: 'transaction.manual_confirm',
+          entityType: 'transaction',
+          entityId: m.id,
+          after: { event_id: ev.event_id, sender_name: p.sender_name ?? null, reference_number: ref },
+          note: 'Notifikasi HP untuk transfer ini masuk terlambat dan ditempelkan ke transaksi input manual',
+        });
+        return { event_id: ev.event_id, status: 'accepted', transaction_id: m.id, transaction_code: m.transaction_code, confirmed_manual: true };
+      }
+      const held = twin.hold;
+
       const trx = await tx.one(
         `INSERT INTO incoming_transactions (notification_event_id, device_id, bank_source_id, bank_code, account_alias, sender_name,
-           amount, transaction_time, received_time, reference_number, recipient_account, notification_type, parser_version)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+           amount, transaction_time, received_time, reference_number, recipient_account, notification_type, parser_version,
+           possible_duplicate_of, match_status, match_reason)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          ON CONFLICT DO NOTHING
-         RETURNING id, transaction_code, amount, sender_name, bank_code, account_alias, transaction_time, received_time, reference_number`,
+         RETURNING id, transaction_code, amount, sender_name, bank_code, account_alias, transaction_time, received_time, reference_number, entry_source`,
         [
-          inserted.id, device.id, source.id, p.bank_code || source.bank_code, source.account_alias, truncate(p.sender_name, 200) ?? null,
-          p.amount, toDate(p.transaction_time), receivedTime, p.reference_number?.trim() || null, p.recipient_account ?? null,
+          inserted.id, device.id, source.id, bankCode, source.account_alias, truncate(p.sender_name, 200) ?? null,
+          p.amount, toDate(p.transaction_time), receivedTime, ref, p.recipient_account ?? null,
           p.notification_type ?? 'INCOMING_TRANSFER', ev.parser_version ?? null,
+          held?.id ?? null, held ? 'UNMATCHED' : 'PENDING',
+          held ? `Ditahan: mungkin transfer yang sama dengan input manual ${held.transaction_code}` : null,
         ],
       );
       if (!trx) {
         // Nomor referensi sama sudah tercatat (mis. notifikasi ganda dari dua aplikasi bank untuk rekening yang sama).
         const dup = await tx.one(
           `SELECT id, transaction_code FROM incoming_transactions WHERE bank_code = $1 AND reference_number = $2`,
-          [p.bank_code || source.bank_code, p.reference_number?.trim() || null],
+          [bankCode, ref],
         );
         await tx.query(
           `UPDATE notification_events SET transaction_id = $2, parse_error = 'Duplikat nomor referensi' WHERE id = $1`,
@@ -125,7 +158,7 @@ export function createNotificationService({ db, log, onNewTransaction, whatsapp 
       }
       await tx.query('UPDATE notification_events SET transaction_id = $2 WHERE id = $1', [inserted.id, trx.id]);
       // Notifikasi WhatsApp masuk outbox dalam transaksi yang sama: tidak hilang bila proses mati sebelum terkirim.
-      const waQueued = waCtx ? await whatsapp.enqueueTransaction(tx, waCtx, trx) : 0;
+      const waQueued = waCtx ? await whatsapp.enqueueTransaction(tx, waCtx, { ...trx, held_twin_code: held?.transaction_code ?? null }) : 0;
       return { event_id: ev.event_id, status: 'accepted', transaction_id: trx.id, transaction_code: trx.transaction_code, created: true, waQueued };
     });
 

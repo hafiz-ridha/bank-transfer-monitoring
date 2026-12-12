@@ -5,12 +5,15 @@ import { Badge, Callout, ConfirmModal } from '@/components/ui';
 import { api } from '@/lib/api';
 import type { PosVisibilityResult, Transaction } from '@/lib/types';
 
-type PosVis = Pick<Transaction, 'pos_hidden' | 'pos_hidden_rules' | 'pos_visible'>;
+type PosVis = Pick<Transaction, 'pos_hidden' | 'pos_hidden_rules' | 'pos_visible'> & { pos_held?: boolean };
 
 const rulesText = (rules: string[]) => rules.map((r) => `“${r}”`).join(', ');
 
 export function PosVisibilityBadge({ t, sm }: { t: PosVis; sm?: boolean }) {
   if (t.pos_visible) return <Badge tone="green" sm={sm} dot>Tampil</Badge>;
+  if (t.pos_held && !t.pos_hidden && !t.pos_hidden_rules.length) {
+    return <Badge tone="orange" sm={sm} title="Ditahan sampai admin memastikan bukan duplikat transaksi input manual">Ditahan · cek duplikat</Badge>;
+  }
   if (t.pos_hidden) return <Badge tone="gray" sm={sm} title="Disembunyikan manual dari API POS">Disembunyikan</Badge>;
   return <Badge tone="gray" sm={sm} title={`Aturan nama pengirim: ${rulesText(t.pos_hidden_rules)}`}>Disembunyikan · aturan pengirim</Badge>;
 }
@@ -18,6 +21,9 @@ export function PosVisibilityBadge({ t, sm }: { t: PosVis; sm?: boolean }) {
 /** Pesan hasil untuk toast setelah visibilitas diubah. */
 export function posVisibilityMessage(r: PosVisibilityResult): { ok: boolean; msg: string } {
   if (r.pos_visible) return { ok: true, msg: `${r.transaction_code} tampil lagi di API POS` };
+  if (r.pos_held && !r.pos_hidden && !r.pos_hidden_rules.length) {
+    return { ok: false, msg: `${r.transaction_code} masih ditahan sebagai kemungkinan duplikat input manual. Putuskan dulu di detail transaksi.` };
+  }
   if (!r.pos_hidden && r.pos_hidden_rules.length) {
     return { ok: false, msg: `${r.transaction_code} masih disembunyikan oleh aturan nama pengirim ${rulesText(r.pos_hidden_rules)}. Admin dapat menghapusnya di Pengaturan → API POS.` };
   }

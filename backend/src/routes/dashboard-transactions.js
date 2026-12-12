@@ -25,7 +25,28 @@ const listQuery = {
     sort: { type: 'string', maxLength: 40 },
     order: { type: 'string', enum: ['asc', 'desc'] },
     pos_visibility: { type: 'string', enum: ['visible', 'hidden'] },
+    entry_source: { type: 'string', enum: ['NOTIFICATION', 'MANUAL', 'notification', 'manual'] },
+    held: { type: 'boolean' },
   },
+};
+
+const manualBody = {
+  type: 'object',
+  required: ['bank_source_id', 'amount', 'transaction_time', 'sender_name', 'reason'],
+  additionalProperties: false,
+  properties: {
+    bank_source_id: { type: 'string', format: 'uuid' },
+    amount: { type: 'integer', minimum: 1, maximum: 9999999999999 },
+    transaction_time: { type: 'string', format: 'date-time' },
+    sender_name: { type: 'string', minLength: 1, maxLength: 200 },
+    reference_number: { type: ['string', 'null'], maxLength: 100 },
+    reason: { type: 'string', minLength: 1, maxLength: 500 },
+    // Tetap simpan walau ada transaksi mirip (setelah admin memeriksa daftar yang dikembalikan 409).
+    confirm_duplicate: { type: 'boolean' },
+  },
+};
+const reasonBody = {
+  type: 'object', required: ['reason'], additionalProperties: false, properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } },
 };
 
 const posVisibilityBody = {
@@ -41,8 +62,9 @@ const posVisibilityBody = {
 };
 
 export default async function dashboardTransactionRoutes(app) {
-  const { db, matching, orders, reports, settings } = app.services;
+  const { db, matching, orders, reports, settings, manualTransactions } = app.services;
   const anyUser = { preHandler: app.requireUser() };
+  const adminOnly = { preHandler: app.requireUser(['admin']) };
 
   /** Tanggal hari ini (YYYY-MM-DD) di zona waktu operasional, bukan UTC. */
   async function localToday() {
@@ -89,7 +111,10 @@ export default async function dashboardTransactionRoutes(app) {
       { label: 'Status Matching', key: 'match_status' },
       { label: 'POS Order ID', key: 'pos_order_id' },
       { label: 'Skor', key: 'match_score' },
-      { label: 'Tampil di API POS', value: (r) => (r.pos_visible ? 'Ya' : r.pos_hidden ? 'Tidak (disembunyikan manual)' : 'Tidak (aturan pengirim)') },
+      { label: 'Tampil di API POS', value: (r) => (r.pos_visible ? 'Ya' : r.pos_hidden ? 'Tidak (disembunyikan manual)' : r.pos_held ? 'Tidak (ditahan, kemungkinan duplikat)' : 'Tidak (aturan pengirim)') },
+      { label: 'Sumber', value: (r) => (r.entry_source === 'MANUAL' ? (r.confirmed_at ? 'Input manual (terkonfirmasi HP)' : 'Input manual') : 'Notifikasi HP') },
+      { label: 'Diinput Oleh', key: 'created_by_email' },
+      { label: 'Alasan Input Manual', key: 'manual_reason' },
       { label: 'Catatan', key: 'note' },
     ], rows);
     const name = `transaksi_${req.query.date_from ?? 'awal'}_${req.query.date_to ?? 'akhir'}.csv`;
@@ -119,8 +144,34 @@ export default async function dashboardTransactionRoutes(app) {
        WHERE entity_type = 'transaction' AND entity_id = $1 ORDER BY created_at DESC`,
       [t.id],
     );
-    return { transaction: t, candidates, notification, audit: history };
+    // Transaksi dari HP yang ditahan karena mungkin sama dengan transaksi manual ini.
+    const heldDuplicates = t.entry_source === 'MANUAL'
+      ? await db.many(
+        `SELECT id, transaction_code, sender_name, amount, reference_number, transaction_time, received_time FROM incoming_transactions
+         WHERE possible_duplicate_of = $1 ORDER BY received_time`,
+        [t.id],
+      )
+      : [];
+    return { transaction: t, candidates, notification, audit: history, held_duplicates: heldDuplicates };
   });
+
+  /**
+   * Input manual transfer masuk (notifikasi bank tidak terbaca HP). 409 POSSIBLE_DUPLICATE berisi
+   * `details.similar` bila ada transaksi rekening & nominal sama di sekitar waktu itu; kirim ulang dengan
+   * `confirm_duplicate: true` setelah dipastikan berbeda. 409 REFERENCE_EXISTS bila no. referensi sudah ada.
+   */
+  app.post('/transactions/manual', { ...adminOnly, schema: { body: manualBody } }, async (req, reply) =>
+    reply.status(201).send(await manualTransactions.create(req.body, req.user, req)));
+
+  // Hapus input manual yang salah (belum dikonfirmasi notifikasi HP & belum tertaut order).
+  app.post('/transactions/:id/manual-delete', { ...adminOnly, schema: { params: uuidParam, body: reasonBody } }, async (req) =>
+    manualTransactions.remove(req.params.id, req.user, req.body.reason, req));
+
+  // Transaksi dari HP yang ditahan: SAMA dengan input manual (gabungkan) atau transfer LAIN (lepas tahanan).
+  app.post('/transactions/:id/duplicate/merge', { ...adminOnly, schema: { params: uuidParam, body: noteBody } }, async (req) =>
+    manualTransactions.mergeDuplicate(req.params.id, req.user, req.body?.note ?? null, req));
+  app.post('/transactions/:id/duplicate/release', { ...adminOnly, schema: { params: uuidParam, body: noteBody } }, async (req) =>
+    manualTransactions.releaseDuplicate(req.params.id, req.user, req.body?.note ?? null, req));
 
   // Order yang dapat dipilih manual untuk transaksi ini (nominal sama & belum dibayar), termasuk di luar rentang waktu.
   app.get('/transactions/:id/order-options', { ...anyUser, schema: { params: uuidParam } }, async (req) => {
@@ -177,7 +228,7 @@ export default async function dashboardTransactionRoutes(app) {
     const rulesBefore = await hiddenSenders();
     let rulesChanged = false;
     const row = await db.tx(async (tx) => {
-      const cur = await tx.one('SELECT id, transaction_code, sender_name, pos_hidden FROM incoming_transactions WHERE id = $1 FOR UPDATE', [req.params.id]);
+      const cur = await tx.one('SELECT id, transaction_code, sender_name, pos_hidden, possible_duplicate_of FROM incoming_transactions WHERE id = $1 FOR UPDATE', [req.params.id]);
       if (!cur) throw notFound('Transaksi tidak ditemukan');
       let rules = rulesBefore;
       if (senderRule) {
@@ -198,7 +249,7 @@ export default async function dashboardTransactionRoutes(app) {
       }
       const updated = cur.pos_hidden === hidden ? cur : await tx.one(
         `UPDATE incoming_transactions SET pos_hidden = $2, pos_hidden_at = CASE WHEN $2 THEN now() ELSE NULL END, updated_at = now()
-         WHERE id = $1 RETURNING id, transaction_code, sender_name, pos_hidden`,
+         WHERE id = $1 RETURNING id, transaction_code, sender_name, pos_hidden, possible_duplicate_of`,
         [cur.id, hidden],
       );
       if (cur.pos_hidden !== hidden || rulesChanged) {

@@ -30,6 +30,8 @@ export function transactionMessage(trx, { tz = 'Asia/Jakarta', business = '' } =
   lines.push(`Waktu: ${formatWaTime(trx.transaction_time ?? trx.received_time, tz)}`);
   if (trx.reference_number) lines.push(`Ref: ${trx.reference_number}`);
   lines.push(`Kode: ${trx.transaction_code}`);
+  if (trx.entry_source === 'MANUAL') lines.push('📝 Input manual (notifikasi HP tidak terbaca)');
+  if (trx.held_twin_code) lines.push(`⚠️ Mungkin sama dengan ${trx.held_twin_code} (input manual) — cek di dashboard`);
   return lines.join('\n');
 }
 

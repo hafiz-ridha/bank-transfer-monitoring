@@ -107,7 +107,7 @@ export function createMatchingService({ db, settings, log, onMatched }) {
   async function competingTransactions(tx, order, excludeTrxId, s) {
     const w = orderWindow(order, s);
     const rows = await tx.many(
-      `SELECT id, transaction_code FROM incoming_transactions
+      `SELECT id, transaction_code, possible_duplicate_of FROM incoming_transactions
        WHERE amount = $1 AND id <> $2 AND matched_order_id IS NULL
          AND match_status IN ('PENDING','UNMATCHED','AMBIGUOUS')
          AND COALESCE(transaction_time, received_time) BETWEEN $3 AND $4
@@ -185,6 +185,8 @@ export function createMatchingService({ db, settings, log, onMatched }) {
       await lockAmount(tx, pre.amount);
       const trx = await tx.one('SELECT * FROM incoming_transactions WHERE id = $1 FOR UPDATE', [transactionId]);
       if (!REMATCHABLE.includes(trx.match_status) || trx.matched_order_id) return { status: trx.match_status, skipped: true };
+      // Ditahan: mungkin transfer yang sama dengan transaksi input manual, menunggu keputusan admin.
+      if (trx.possible_duplicate_of) return { status: trx.match_status, skipped: true, held: true };
 
       const orders = await candidateOrdersFor(tx, trx, s);
       const rejected = new Set((await tx.many(
@@ -218,6 +220,9 @@ export function createMatchingService({ db, settings, log, onMatched }) {
           reason = 'competing_transactions';
           // Transaksi pesaing juga ditandai ambigu agar admin memutuskan keduanya.
           for (const comp of competitors) {
+            // Transaksi yang ditahan (kemungkinan duplikat input manual) tetap dihitung sebagai pesaing
+            // supaya tidak salah match, tetapi tidak diubah sampai admin memutuskan tahanannya.
+            if (comp.possible_duplicate_of) continue;
             const compTrx = await tx.one('SELECT * FROM incoming_transactions WHERE id = $1 FOR UPDATE', [comp.id]);
             const cc = scoreCandidate(compTrx, only.c.order, s, sources);
             if (cc) await upsertCandidate(tx, compTrx.id, only.c.order.id, cc);
@@ -283,6 +288,7 @@ export function createMatchingService({ db, settings, log, onMatched }) {
     const trxs = await db.many(
       `SELECT id FROM incoming_transactions
        WHERE amount = $1 AND matched_order_id IS NULL AND match_status IN ('PENDING','UNMATCHED','REJECTED')
+         AND possible_duplicate_of IS NULL
          AND COALESCE(transaction_time, received_time) BETWEEN $2 AND $3
        ORDER BY COALESCE(transaction_time, received_time)`,
       [order.amount, w.toleranceStart, w.toleranceEnd],
@@ -307,6 +313,9 @@ export function createMatchingService({ db, settings, log, onMatched }) {
   }
 
   function assertAssignable(trx, order) {
+    if (trx.possible_duplicate_of) {
+      throw conflict('Transaksi ditahan: mungkin transfer yang sama dengan transaksi input manual. Putuskan dulu di detail transaksi.', { code: 'TRANSACTION_ON_HOLD' });
+    }
     if (trx.matched_order_id || ['MATCHED', 'MANUAL_VERIFIED'].includes(trx.match_status)) {
       throw conflict('Transaksi sudah digunakan untuk order lain', { code: 'TRANSACTION_ALREADY_USED' });
     }
